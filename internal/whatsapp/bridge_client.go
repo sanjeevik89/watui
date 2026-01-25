@@ -252,16 +252,12 @@ func (bc *BridgeClient) GetContactsFromDatabase() ([]types.Contact, error) {
 	}
 
 	url := fmt.Sprintf("%s/api/chats", bc.baseURL)
-	fmt.Printf("[DEBUG] GetContactsFromDatabase - calling: %s\n", url)
 
 	resp, err := client.Get(url)
 	if err != nil {
-		fmt.Printf("[DEBUG] GetContactsFromDatabase - error: %v\n", err)
 		return []types.Contact{}, fmt.Errorf("failed to fetch chats from API: %w", err)
 	}
 	defer resp.Body.Close()
-
-	fmt.Printf("[DEBUG] GetContactsFromDatabase - got status: %d\n", resp.StatusCode)
 
 	if resp.StatusCode != 200 {
 		return []types.Contact{}, fmt.Errorf("API returned status %d", resp.StatusCode)
@@ -269,7 +265,6 @@ func (bc *BridgeClient) GetContactsFromDatabase() ([]types.Contact, error) {
 
 	var result ChatsResponse
 	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
-		fmt.Printf("[DEBUG] GetContactsFromDatabase - decode error: %v\n", err)
 		return []types.Contact{}, fmt.Errorf("failed to decode response: %w", err)
 	}
 
@@ -291,7 +286,6 @@ func (bc *BridgeClient) GetContactsFromDatabase() ([]types.Contact, error) {
 		})
 	}
 
-	fmt.Printf("[DEBUG] GetContactsFromDatabase - loaded %d contacts\n", len(contacts))
 	return contacts, nil
 }
 
@@ -317,16 +311,12 @@ func (bc *BridgeClient) GetMessagesFromDatabase(chatJID string, limit int) ([]ty
 	}
 
 	url := fmt.Sprintf("%s/api/messages?chat_jid=%s&limit=%d", bc.baseURL, chatJID, limit)
-	fmt.Printf("[DEBUG] GetMessagesFromDatabase - calling: %s\n", url)
 
 	resp, err := client.Get(url)
 	if err != nil {
-		fmt.Printf("[DEBUG] GetMessagesFromDatabase - error: %v\n", err)
 		return []types.Message{}, fmt.Errorf("failed to fetch messages from API: %w", err)
 	}
 	defer resp.Body.Close()
-
-	fmt.Printf("[DEBUG] GetMessagesFromDatabase - got status: %d\n", resp.StatusCode)
 
 	if resp.StatusCode != 200 {
 		return []types.Message{}, fmt.Errorf("API returned status %d", resp.StatusCode)
@@ -334,7 +324,6 @@ func (bc *BridgeClient) GetMessagesFromDatabase(chatJID string, limit int) ([]ty
 
 	var result MessagesResponse
 	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
-		fmt.Printf("[DEBUG] GetMessagesFromDatabase - decode error: %v\n", err)
 		return []types.Message{}, fmt.Errorf("failed to decode response: %w", err)
 	}
 
@@ -351,7 +340,6 @@ func (bc *BridgeClient) GetMessagesFromDatabase(chatJID string, limit int) ([]ty
 		})
 	}
 
-	fmt.Printf("[DEBUG] GetMessagesFromDatabase - loaded %d messages\n", len(messages))
 	return messages, nil
 }
 
@@ -362,16 +350,13 @@ func (bc *BridgeClient) fetchChatsFromBridge() ([]ChatInfo, error) {
 	}
 
 	url := fmt.Sprintf("%s/api/chats", bc.baseURL)
-	fmt.Printf("[DEBUG] fetchChatsFromBridge - requesting: %s\n", url)
 
 	resp, err := client.Get(url)
 	if err != nil {
-		fmt.Printf("[DEBUG] fetchChatsFromBridge - GET error: %v\n", err)
 		return []ChatInfo{}, fmt.Errorf("failed to fetch chats: %w", err)
 	}
 	defer resp.Body.Close()
 
-	fmt.Printf("[DEBUG] fetchChatsFromBridge - got status: %d\n", resp.StatusCode)
 	if resp.StatusCode != 200 {
 		return []ChatInfo{}, fmt.Errorf("bridge returned status %d", resp.StatusCode)
 	}
@@ -399,16 +384,11 @@ func (bc *BridgeClient) fetchMessagesFromBridge(chatJID string, limit int) ([]Me
 		url += fmt.Sprintf("&limit=%d", limit)
 	}
 
-	fmt.Printf("[DEBUG] fetchMessagesFromBridge - requesting: %s\n", url)
-
 	resp, err := client.Get(url)
 	if err != nil {
-		fmt.Printf("[DEBUG] fetchMessagesFromBridge - GET error: %v\n", err)
 		return []MessageInfo{}, fmt.Errorf("failed to fetch messages: %w", err)
 	}
 	defer resp.Body.Close()
-
-	fmt.Printf("[DEBUG] fetchMessagesFromBridge - got status: %d\n", resp.StatusCode)
 	if resp.StatusCode != 200 {
 		return []MessageInfo{}, fmt.Errorf("bridge returned status %d", resp.StatusCode)
 	}

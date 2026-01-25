@@ -87,10 +87,16 @@ type Model struct {
 	height int
 
 	// State
-	mode     string // "login", "normal", "input"
+	mode     string // "login", "normal", "input", "search"
 	err      error
 	helpText string
 	qrCode   string // Current QR code to display
+
+	// Search functionality
+	searchInput   textinput.Model
+	searchQuery   string
+	filteredChats []types.Contact // Chats filtered by search query
+	isSearching   bool
 }
 
 type sidebarModel struct {
@@ -117,6 +123,10 @@ func NewModelWithConfig(cfg *config.Config) (Model, error) {
 	ti := textinput.New()
 	ti.Placeholder = "Type a message..."
 
+	// Initialize search input
+	si := textinput.New()
+	si.Placeholder = "Search chats..."
+
 	// Initialize viewport for chat display
 	vp := viewport.New(80, 20)
 
@@ -140,6 +150,7 @@ func NewModelWithConfig(cfg *config.Config) (Model, error) {
 		messages:      make(map[string][]types.Message),
 		activeChat:    "",
 		input:         ti,
+		searchInput:   si,
 		chatPane:      vp,
 		statusBar:     "🔴 Not Authenticated",
 		width:         100,
@@ -147,6 +158,9 @@ func NewModelWithConfig(cfg *config.Config) (Model, error) {
 		mode:          "login",
 		helpText:      "Bridge mode",
 		qrCode:        "",
+		searchQuery:   "",
+		filteredChats: []types.Contact{},
+		isSearching:   false,
 		sidebar: sidebarModel{
 			contacts:    []types.Contact{},
 			selectedIdx: 0,
@@ -603,8 +617,96 @@ func (m Model) handleKeyPress(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 
+	// If in search mode, handle search input and bindings
+	if m.mode == "search" {
+		// Handle navigation keys only if search field is empty or just focusing on results
+		// Otherwise, let the textinput handle all character input
+		keyStr := msg.String()
+
+		switch keyStr {
+		case "esc":
+			// Exit search mode
+			m.mode = "normal"
+			m.searchInput.Blur()
+			m.searchQuery = ""
+			m.filteredChats = nil
+			m.sidebar.selectedIdx = 0
+			m.sidebar.currentPage = 0
+			return m, nil
+		case "enter":
+			// Confirm selection from search results
+			if len(m.filteredChats) > 0 && m.sidebar.selectedIdx < len(m.filteredChats) {
+				m.activeChat = m.filteredChats[m.sidebar.selectedIdx].JID
+				m.mode = "normal"
+				m.searchInput.Blur()
+				m.searchQuery = ""
+				m.filteredChats = nil
+				m.sidebar.selectedIdx = 0
+				m.sidebar.currentPage = 0
+				return m, nil
+			}
+		case "up", "ctrl+p":
+			// Navigate up in search results
+			if m.sidebar.selectedIdx > 0 {
+				m.sidebar.selectedIdx--
+			}
+			return m, nil
+		case "down", "ctrl+n":
+			// Navigate down in search results
+			if m.sidebar.selectedIdx < len(m.filteredChats)-1 {
+				m.sidebar.selectedIdx++
+			}
+			return m, nil
+		}
+
+		// For j/k, only use for navigation if not already typing in search (heuristic: if length > 0, allow typing)
+		// Actually, always allow text input to get j/k characters
+		// Pass all keys to search input for text entry
+		var cmd tea.Cmd
+		m.searchInput, cmd = m.searchInput.Update(msg)
+		m.searchQuery = m.searchInput.Value()
+		m.filterChats()
+		m.sidebar.selectedIdx = 0
+		return m, cmd
+	}
+
+	// If in input mode, handle text input and specific keys
+	if m.mode == "input" {
+		keyStr := msg.String()
+		switch keyStr {
+		case "enter":
+			// Send message
+			text := m.input.Value()
+			if text != "" {
+				cmd := m.sendMessage(text)
+				m.input.SetValue("")
+				return m, cmd
+			}
+		case "esc":
+			// Exit input mode
+			m.mode = "normal"
+			m.input.Blur()
+			return m, nil
+		default:
+			// Pass all other keys to textinput for character input
+			var cmd tea.Cmd
+			m.input, cmd = m.input.Update(msg)
+			return m, cmd
+		}
+	}
+
 	// Normal mode key handling
 	switch msg.String() {
+	case "/":
+		// Toggle search mode
+		m.mode = "search"
+		m.searchInput.Focus()
+		m.searchInput.SetValue("")
+		m.searchQuery = ""
+		m.filteredChats = nil
+		m.sidebar.selectedIdx = 0
+		return m, nil
+
 	case "j":
 		// Navigate down in sidebar
 		if m.sidebar.selectedIdx < len(m.sidebar.contacts)-1 {
@@ -640,19 +742,6 @@ func (m Model) handleKeyPress(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		if m.activeChat != "" && m.mode == "normal" {
 			m.mode = "input"
 			m.input.Focus()
-		} else if m.mode == "input" {
-			// Send message
-			text := m.input.Value()
-			if text != "" {
-				m.sendMessage(text)
-				m.input.SetValue("")
-			}
-		}
-
-	case "esc":
-		if m.mode == "input" {
-			m.mode = "normal"
-			m.input.Blur()
 		}
 
 	case "tab":
@@ -684,13 +773,28 @@ func (m *Model) selectContact() {
 	}
 }
 
-func (m *Model) sendMessage(text string) {
+// filterChats filters the chat list based on the search query
+func (m *Model) filterChats() {
+	query := strings.ToLower(m.searchQuery)
+	m.filteredChats = make([]types.Contact, 0)
+
+	for _, contact := range m.sidebar.contacts {
+		if strings.Contains(strings.ToLower(contact.Name), query) ||
+			strings.Contains(strings.ToLower(contact.JID), query) {
+			m.filteredChats = append(m.filteredChats, contact)
+		}
+	}
+}
+
+func (m *Model) sendMessage(text string) tea.Cmd {
 	if m.activeChat == "" {
-		return
+		return nil
 	}
 
+	// Create optimistic local message (not yet delivered)
+	id := fmt.Sprintf("msg_%d", time.Now().UnixNano())
 	msg := types.Message{
-		ID:        fmt.Sprintf("msg_%d", time.Now().UnixNano()),
+		ID:        id,
 		From:      m.clientID,
 		Text:      text,
 		Timestamp: time.Now(),
@@ -705,6 +809,19 @@ func (m *Model) sendMessage(text string) {
 
 	m.messages[m.activeChat] = append(m.messages[m.activeChat], msg)
 	m.chatPane.GotoBottom()
+
+	// Return a command that performs the send and reports the result
+	chatJID := m.activeChat
+	return func() tea.Msg {
+		success, responseMsg, err := m.waClient.SendMessage(chatJID, text)
+		if err != nil {
+			return errorMsg{error: fmt.Errorf("failed to send message: %w", err), context: "sending message"}
+		}
+		if !success {
+			return errorMsg{error: fmt.Errorf("send failed: %s", responseMsg), context: "sending message"}
+		}
+		return messageSentMsg{msgID: id, jid: chatJID}
+	}
 }
 
 func (m *Model) updateLayout() {
@@ -754,143 +871,319 @@ func (m Model) renderStatusBar() string {
 	var status string
 	if m.authenticated {
 		status = lipgloss.NewStyle().
-			Foreground(lipgloss.Color("10")).
+			Foreground(lipgloss.Color("15")).
 			Bold(true).
+			Background(lipgloss.Color("2")).
 			Padding(0, 1).
 			Render("🟢 Authenticated")
 	} else {
 		status = lipgloss.NewStyle().
-			Foreground(lipgloss.Color("1")).
+			Foreground(lipgloss.Color("15")).
 			Bold(true).
+			Background(lipgloss.Color("1")).
 			Padding(0, 1).
-			Render("🔴 " + m.statusBar)
+			Render("🔴 Not Authenticated")
 	}
+
+	var connectivity string
+	if m.connected {
+		connectivity = lipgloss.NewStyle().
+			Foreground(lipgloss.Color("15")).
+			Background(lipgloss.Color("2")).
+			Padding(0, 1).
+			Render("⚡ Connected")
+	} else {
+		connectivity = lipgloss.NewStyle().
+			Foreground(lipgloss.Color("15")).
+			Background(lipgloss.Color("3")).
+			Padding(0, 1).
+			Render("⚠ Offline")
+	}
+
+	separator := lipgloss.NewStyle().
+		Foreground(lipgloss.Color("8")).
+		Render(" │ ")
+
+	statusBar := status + separator + connectivity
 
 	if m.activeChat != "" && m.authenticated {
 		if contact, exists := m.contacts[m.activeChat]; exists {
-			status += " • " + contact.Name
+			contactBadge := lipgloss.NewStyle().
+				Foreground(lipgloss.Color("8")).
+				Render(" • " + contact.Name)
+			statusBar += contactBadge
 		}
 	}
 
-	status += lipgloss.NewStyle().
+	appInfo := lipgloss.NewStyle().
 		Foreground(lipgloss.Color("8")).
-		Render(" │ WaTUI - WhatsApp Terminal UI")
+		Render(" │ WaTUI")
 
 	return lipgloss.NewStyle().
 		Width(m.width).
 		Padding(0, 1).
 		Background(lipgloss.Color("0")).
-		Render(status)
+		Render(statusBar + appInfo)
 }
 
 func (m Model) renderSidebar() string {
-	sidebarWidth := 30
+	sidebarWidth := 35
 	sidebarHeight := m.height - 5
 
 	var content string
-	content += lipgloss.NewStyle().
-		Bold(true).
-		Foreground(lipgloss.Color("10")).
-		Render("Chats\n")
 
-	// Calculate pagination
-	totalChats := len(m.sidebar.contacts)
-	totalPages := (totalChats + m.sidebar.pageSize - 1) / m.sidebar.pageSize
-	startIdx := m.sidebar.currentPage * m.sidebar.pageSize
-	endIdx := startIdx + m.sidebar.pageSize
-	if endIdx > totalChats {
-		endIdx = totalChats
+	// Header with enhanced styling - show search icon if in search mode
+	headerText := "📱 CHATS"
+	if m.mode == "search" {
+		headerText = "🔍 SEARCH"
+	}
+	header := lipgloss.NewStyle().
+		Bold(true).
+		Foreground(lipgloss.Color("15")).
+		Background(lipgloss.Color("2")).
+		Padding(0, 1).
+		Width(sidebarWidth - 4).
+		Align(lipgloss.Center).
+		Render(headerText)
+	content += header + "\n"
+
+	// Show search input when in search mode
+	if m.mode == "search" {
+		searchBox := lipgloss.NewStyle().
+			Padding(0, 1).
+			Foreground(lipgloss.Color("15")).
+			Render(m.searchInput.View())
+		content += searchBox + "\n"
 	}
 
-	// Show chats for current page
-	for i := startIdx; i < endIdx; i++ {
-		contact := m.sidebar.contacts[i]
+	separator := lipgloss.NewStyle().
+		Foreground(lipgloss.Color("4")).
+		Render("─────────────────────────────────\n")
+	content += separator
+
+	// Determine which contacts to show
+	var displayContacts []types.Contact
+	if m.mode == "search" && m.searchQuery != "" {
+		// Show search results
+		displayContacts = m.filteredChats
+	} else {
+		// Show all contacts with pagination
+		displayContacts = m.sidebar.contacts
+	}
+
+	// Calculate pagination for display contacts
+	totalChats := len(displayContacts)
+	var startIdx, endIdx int
+
+	if m.mode == "search" {
+		// Show all search results without pagination
+		startIdx = 0
+		endIdx = totalChats
+	} else {
+		// Normal pagination
+		totalPages := (totalChats + m.sidebar.pageSize - 1) / m.sidebar.pageSize
+		if totalPages > 0 {
+			startIdx = m.sidebar.currentPage * m.sidebar.pageSize
+			endIdx = startIdx + m.sidebar.pageSize
+			if endIdx > totalChats {
+				endIdx = totalChats
+			}
+		}
+	}
+
+	// Show chats for current page with enhanced styling
+	for displayIdx := 0; displayIdx < (endIdx - startIdx); displayIdx++ {
+		i := startIdx + displayIdx
+		contact := displayContacts[i]
+
+		// Build the contact line
+		icon := contact.Icon
+		if icon == "" {
+			icon = "💬"
+		}
+
+		unreadBadge := ""
+		presenceDot := "⚫"
+		if contact.Presence {
+			presenceDot = "🟢"
+		}
+		if contact.Unread > 0 {
+			unreadBadge = fmt.Sprintf(" [%d]", contact.Unread)
+		}
+
+		line := fmt.Sprintf("%s %-20s%s %s", icon, contact.Name, unreadBadge, presenceDot)
+
 		style := lipgloss.NewStyle().
 			Padding(0, 1)
 
-		if i == m.sidebar.selectedIdx {
+		// Check if this is the selected contact by comparing absolute index
+		isSelected := false
+		if m.mode == "search" && m.searchQuery != "" {
+			// In search mode, compare with display index
+			isSelected = (displayIdx == m.sidebar.selectedIdx)
+		} else {
+			// In normal mode, compare absolute indices
+			isSelected = (i == m.sidebar.selectedIdx)
+		}
+
+		if isSelected {
+			// Selected item - highlighted
 			style = style.
-				Background(lipgloss.Color("10")).
-				Foreground(lipgloss.Color("0"))
+				Background(lipgloss.Color("6")).
+				Foreground(lipgloss.Color("15")).
+				Bold(true).
+				Width(sidebarWidth - 4)
+		} else {
+			// Unselected item
+			if contact.Unread > 0 {
+				style = style.
+					Foreground(lipgloss.Color("11")).
+					Bold(true).
+					Width(sidebarWidth - 4)
+			} else {
+				style = style.
+					Foreground(lipgloss.Color("15")).
+					Width(sidebarWidth - 4)
+			}
 		}
 
-		icon := contact.Icon
-		unreadBadge := ""
-		if contact.Unread > 0 {
-			unreadBadge = fmt.Sprintf(" (%d)", contact.Unread)
-		}
-
-		line := fmt.Sprintf("%s %s%s\n", icon, contact.Name, unreadBadge)
-		content += style.Render(line)
+		content += style.Render(line) + "\n"
 	}
 
-	// Add pagination info
-	paginationText := fmt.Sprintf("Page %d/%d (n/p)", m.sidebar.currentPage+1, totalPages)
-	if totalPages > 1 {
-		content += lipgloss.NewStyle().
+	// Show results count in search mode
+	if m.mode == "search" && m.searchQuery != "" {
+		countText := fmt.Sprintf("Found: %d chats", len(m.filteredChats))
+		resultCount := lipgloss.NewStyle().
 			Foreground(lipgloss.Color("8")).
-			Render("\n" + paginationText)
+			Padding(1, 1, 0, 1).
+			Align(lipgloss.Center).
+			Render(countText)
+		content += resultCount
+	} else if !m.isSearching {
+		// Add pagination info with better styling
+		totalPages := (totalChats + m.sidebar.pageSize - 1) / m.sidebar.pageSize
+		paginationText := fmt.Sprintf("Page %d/%d", m.sidebar.currentPage+1, totalPages)
+		paginationHint := "[n/p]"
+		if totalPages > 1 {
+			pagination := lipgloss.NewStyle().
+				Foreground(lipgloss.Color("8")).
+				Padding(1, 1, 0, 1).
+				Align(lipgloss.Center).
+				Render("\n" + paginationText + " " + paginationHint)
+			content += pagination
+		}
 	}
 
 	return lipgloss.NewStyle().
 		Width(sidebarWidth).
 		Height(sidebarHeight).
-		Padding(1, 0).
+		Padding(0, 0).
 		Border(lipgloss.NormalBorder()).
 		BorderRight(true).
-		BorderForeground(lipgloss.Color("8")).
+		BorderForeground(lipgloss.Color("4")).
 		Render(content)
 }
 
 func (m Model) renderChatPane() string {
-	chatWidth := m.width - 32
+	chatWidth := m.width - 37
 	chatHeight := m.height - 5
 
 	if m.activeChat == "" {
+		// Placeholder with better styling
 		placeholder := lipgloss.NewStyle().
 			Foreground(lipgloss.Color("8")).
 			Align(lipgloss.Center).
-			Render("Select a contact to start chatting")
+			Render("\n\n\n   📱 Select a contact to start chatting\n\n   Use ↑/↓ (j/k) to navigate\n   Press [Enter] or [Tab] to select")
 
 		return lipgloss.NewStyle().
 			Width(chatWidth).
 			Height(chatHeight).
-			Padding(2, 2).
-			Border(lipgloss.NormalBorder()).
-			BorderRight(true).
-			BorderForeground(lipgloss.Color("8")).
+			Padding(0, 2).
+			Border(lipgloss.RoundedBorder()).
+			BorderForeground(lipgloss.Color("4")).
 			Render(placeholder)
 	}
 
-	var chatContent string
-	if messages, exists := m.messages[m.activeChat]; exists {
-		for _, msg := range messages {
-			style := lipgloss.NewStyle().
-				Padding(0, 1).
-				Margin(0, 0, 1, 0)
-
-			if msg.IsOwn {
-				// Outgoing message - right aligned, green
-				style = style.
-					Foreground(lipgloss.Color("10")).
-					Align(lipgloss.Right)
-				status := "✓"
-				if msg.Delivered {
-					status = "✓✓"
-				}
-				chatContent += style.Render(fmt.Sprintf("You (%s): %s %s\n", msg.Timestamp.Format("15:04"), msg.Text, status))
-			} else {
-				// Incoming message - left aligned, gray
-				style = style.
-					Foreground(lipgloss.Color("8"))
-				chatContent += style.Render(fmt.Sprintf("%s: %s\n", msg.Timestamp.Format("15:04"), msg.Text))
-			}
+	// Get contact name for header
+	var contactName string
+	if m.sidebar.selectedIdx >= 0 && m.sidebar.selectedIdx < len(m.sidebar.contacts) {
+		actualIdx := m.sidebar.currentPage*m.sidebar.pageSize + m.sidebar.selectedIdx
+		if actualIdx >= 0 && actualIdx < len(m.sidebar.contacts) {
+			contactName = m.sidebar.contacts[actualIdx].Name
 		}
 	}
 
-	m.chatPane.SetContent(chatContent)
+	// Header with contact info and enhanced styling
+	header := lipgloss.NewStyle().
+		Bold(true).
+		Foreground(lipgloss.Color("15")).
+		Background(lipgloss.Color("2")).
+		Padding(0, 1).
+		Width(chatWidth - 4).
+		Align(lipgloss.Center).
+		Render("💬 " + contactName)
 
-	return m.chatPane.View()
+	var chatContent string
+	chatContent += header + "\n"
+
+	// Separator line
+	separator := lipgloss.NewStyle().
+		Foreground(lipgloss.Color("4")).
+		Render("─────────────────────────────────────────────────────\n")
+	chatContent += separator
+
+	// Messages with enhanced styling
+	if messages, exists := m.messages[m.activeChat]; exists {
+		if len(messages) == 0 {
+			chatContent += lipgloss.NewStyle().
+				Foreground(lipgloss.Color("8")).
+				Padding(2, 2).
+				Align(lipgloss.Center).
+				Render("📭 No messages yet. Start a conversation!")
+		} else {
+			for _, msg := range messages {
+				timeStr := msg.Timestamp.Format("15:04")
+
+				if msg.IsOwn {
+					// Outgoing message - right aligned with green color
+					status := "✓"
+					if msg.Delivered {
+						status = "✓✓"
+					}
+					msgStyle := lipgloss.NewStyle().
+						Foreground(lipgloss.Color("10")).
+						Bold(true).
+						Margin(0, 0, 1, 0)
+					line := fmt.Sprintf("[%s] You: %s %s", timeStr, msg.Text, status)
+					chatContent += msgStyle.Render(line) + "\n"
+				} else {
+					// Incoming message - left aligned with cyan color
+					msgStyle := lipgloss.NewStyle().
+						Foreground(lipgloss.Color("14")).
+						Margin(0, 0, 1, 0)
+					line := fmt.Sprintf("[%s] %s: %s", timeStr, msg.From, msg.Text)
+					chatContent += msgStyle.Render(line) + "\n"
+				}
+			}
+		}
+	} else {
+		chatContent += lipgloss.NewStyle().
+			Foreground(lipgloss.Color("8")).
+			Padding(2, 2).
+			Render("⏳ Loading messages...")
+	}
+
+	m.chatPane.SetContent(chatContent)
+	// Scroll to bottom to show new messages
+	m.chatPane.GotoBottom()
+
+	return lipgloss.NewStyle().
+		Width(chatWidth).
+		Height(chatHeight).
+		Padding(0, 1).
+		Border(lipgloss.RoundedBorder()).
+		BorderForeground(lipgloss.Color("4")).
+		Render(m.chatPane.View())
 }
 
 func (m Model) renderInputArea() string {
@@ -898,53 +1191,72 @@ func (m Model) renderInputArea() string {
 		return ""
 	}
 
-	style := lipgloss.NewStyle().
-		Padding(0, 1).
-		Border(lipgloss.NormalBorder()).
-		BorderTop(true).
-		BorderForeground(lipgloss.Color("8"))
+	// Input with enhanced styling
+	inputBox := lipgloss.NewStyle().
+		Padding(1, 2).
+		Border(lipgloss.RoundedBorder()).
+		BorderForeground(lipgloss.Color("6")).
+		Width(m.width - 6)
 
-	return style.Render(m.input.View())
+	helpText := lipgloss.NewStyle().
+		Foreground(lipgloss.Color("8")).
+		Italic(true).
+		Render("💬 Type your message  [Tab] edit • [Enter] send • [Esc] cancel")
+
+	return inputBox.Render(m.input.View() + "\n" + helpText)
 }
 
 func (m Model) renderHelpBar() string {
+	var helpText string
+	if m.mode == "search" {
+		helpText = "🔍 Search: type to filter  ↑↓/Ctrl+P/N: navigate  Enter: select  Esc: exit  q: quit"
+	} else {
+		helpText = "🔤 /: search  j/k: navigate  n/p: pages  Tab: message  Enter: send  q: quit"
+	}
 	return lipgloss.NewStyle().
-		Foreground(lipgloss.Color("8")).
+		Foreground(lipgloss.Color("15")).
+		Background(lipgloss.Color("4")).
 		Padding(0, 1).
-		Render(m.helpText)
+		Width(m.width).
+		Bold(true).
+		Render(helpText)
 }
 
 func (m Model) renderLoginView() string {
 	title := lipgloss.NewStyle().
 		Bold(true).
-		Foreground(lipgloss.Color("10")).
+		Foreground(lipgloss.Color("15")).
+		Background(lipgloss.Color("2")).
 		Padding(1, 2).
-		Render("WaTUI - WhatsApp Terminal UI")
+		Align(lipgloss.Center).
+		Render("📱 WaTUI - WhatsApp Terminal UI")
 
 	var subtitle string
 	if m.waClient.HasExistingSession() {
 		subtitle = lipgloss.NewStyle().
 			Foreground(lipgloss.Color("10")).
 			Padding(0, 2).
-			Render("Reconnecting with existing session...")
+			Align(lipgloss.Center).
+			Render("✨ Reconnecting with existing session...")
 	} else {
 		subtitle = lipgloss.NewStyle().
-			Foreground(lipgloss.Color("8")).
+			Foreground(lipgloss.Color("11")).
 			Padding(0, 2).
-			Render("Scanning for QR code...")
+			Align(lipgloss.Center).
+			Render("🔍 Scanning for QR code...")
 	}
 
 	var content string
 	if m.qrCode == "" {
 		var loadingMsg string
 		if m.waClient.HasExistingSession() {
-			loadingMsg = "Reconnecting to WhatsApp servers...\nPlease wait..."
+			loadingMsg = "⏳ Reconnecting to WhatsApp servers...\n\nPlease wait..."
 		} else {
-			loadingMsg = "Initializing WhatsApp connection...\nWaiting for QR code..."
+			loadingMsg = "⏳ Initializing WhatsApp connection...\n\nWaiting for QR code..."
 		}
 		content = lipgloss.NewStyle().
 			Foreground(lipgloss.Color("8")).
-			Padding(2, 2).
+			Padding(4, 2).
 			Align(lipgloss.Center).
 			Render(loadingMsg)
 	} else {
@@ -953,14 +1265,16 @@ func (m Model) renderLoginView() string {
 		qrterminal.GenerateHalfBlock(m.qrCode, qrterminal.H, &buf)
 
 		qrDisplay := lipgloss.NewStyle().
-			Padding(0, 0).
+			Padding(1, 4).
+			Align(lipgloss.Center).
 			Render(buf.String())
 
 		instructions := lipgloss.NewStyle().
 			Foreground(lipgloss.Color("10")).
+			Bold(true).
 			Padding(1, 2).
 			Align(lipgloss.Center).
-			Render("Scan the QR code above with WhatsApp on your phone\nPress Ctrl+C to cancel")
+			Render("✅ Scan the QR code above with WhatsApp on your phone\n\n🚪 Press Ctrl+C to cancel")
 
 		content = lipgloss.JoinVertical(lipgloss.Center, qrDisplay, instructions)
 	}
@@ -969,13 +1283,16 @@ func (m Model) renderLoginView() string {
 	errorMsg := ""
 	if m.authErr != "" {
 		errorMsg = lipgloss.NewStyle().
-			Foreground(lipgloss.Color("1")).
+			Foreground(lipgloss.Color("15")).
+			Background(lipgloss.Color("1")).
+			Bold(true).
 			Padding(1, 2).
-			Render("Error: " + m.authErr)
+			Align(lipgloss.Center).
+			Render("❌ Error: " + m.authErr)
 	}
 
 	view := lipgloss.JoinVertical(
-		lipgloss.Left,
+		lipgloss.Center,
 		title,
 		subtitle,
 		content,
@@ -986,5 +1303,6 @@ func (m Model) renderLoginView() string {
 		Width(m.width).
 		Height(m.height).
 		Padding(0, 0).
+		Align(lipgloss.Center).
 		Render(view)
 }
