@@ -54,3 +54,8 @@ watui-*
 # Temporary files
 tmp/
 temp/
+
+whatsapp-bridge/store
+whatsapp-bridge/bridge
+docs/
+scripts/

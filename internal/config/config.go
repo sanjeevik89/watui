@@ -5,20 +5,27 @@ import (
 	"path/filepath"
 )
 
-// Config holds application configuration
+// Config holds application configuration (Bridge mode only)
 type Config struct {
-	DBPath      string
-	CachePath   string
-	LogLevel    string
-	Theme       string
-	VimMode     bool
+	DBPath        string
+	CachePath     string
+	LogLevel      string
+	Theme         string
+	VimMode       bool
 	AutoReconnect bool
+	BridgeURL     string // URL of WhatsApp bridge API (e.g., "http://localhost:8080")
 }
 
 // DefaultConfig returns a default configuration
 func DefaultConfig() *Config {
 	homeDir, _ := os.UserHomeDir()
 	watUIDir := filepath.Join(homeDir, ".watui")
+
+	// Read environment variables for bridge configuration
+	bridgeURL := os.Getenv("WATUI_BRIDGE_URL")
+	if bridgeURL == "" {
+		bridgeURL = "http://localhost:8080"
+	}
 
 	return &Config{
 		DBPath:        filepath.Join(watUIDir, "watui.db"),
@@ -27,6 +34,7 @@ func DefaultConfig() *Config {
 		Theme:         "default",
 		VimMode:       true,
 		AutoReconnect: true,
+		BridgeURL:     bridgeURL,
 	}
 }
 

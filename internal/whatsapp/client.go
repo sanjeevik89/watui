@@ -27,20 +27,20 @@ type AuthenticationComplete struct {
 
 // Client wraps WhatsMeow client with event handling
 type Client struct {
-	client   *whatsmeow.Client
+	client    *whatsmeow.Client
 	container *sqlstore.Container
-	mu       sync.RWMutex
+	mu        sync.RWMutex
 
 	// Session state
 	isAuthenticated bool // True if device is already paired
 	isNewSession    bool // True if this is a first-time QR auth
 
 	// Event channels
-	MessageEvents        chan *events.Message
-	ConnectionEvents     chan *events.Connected
-	DisconnectEvents     chan *events.Disconnected
-	QRCodeEvents         chan QRCodeMessage
-	AuthCompleteEvents   chan AuthenticationComplete
+	MessageEvents      chan *events.Message
+	ConnectionEvents   chan *events.Connected
+	DisconnectEvents   chan *events.Disconnected
+	QRCodeEvents       chan QRCodeMessage
+	AuthCompleteEvents chan AuthenticationComplete
 }
 
 // NewClient creates a new WhatsApp client
@@ -132,36 +132,72 @@ func (c *Client) Connect(ctx context.Context) error {
 // connectWithExistingSession connects using a previously authenticated device
 func (c *Client) connectWithExistingSession(ctx context.Context) error {
 	// Device is already paired, just connect to WhatsApp servers
+	connectDone := make(chan error, 1)
+
 	go func() {
 		err := c.client.Connect()
-		if err != nil {
-			// Connection failed
-			select {
-			case c.QRCodeEvents <- QRCodeMessage{Err: fmt.Errorf("failed to reconnect: %w", err)}:
-			default:
-			}
-			return
-		}
-
-		// Connected with existing session
-		if c.client.Store.ID != nil {
-			jid := c.client.Store.ID.String()
-			select {
-			case c.AuthCompleteEvents <- AuthenticationComplete{JID: jid}:
-			default:
-			}
-		}
+		connectDone <- err
 	}()
 
-	// Wait for connection completion or timeout
-	timeout := time.After(30 * time.Second)
+	// Wait for connection with longer timeout for existing sessions
+	// Longer timeout because reconnecting can take time with message sync
+	timeout := time.After(60 * time.Second)
+	connectionOk := false
+
 	for {
 		select {
+		case err := <-connectDone:
+			if err != nil {
+				// If we have a connection error but already got a connection event, ignore
+				if connectionOk {
+					return nil
+				}
+				// First connection attempt failed - but whatsmeow might recover
+				// Just mark it and wait for connection event or final timeout
+				continue
+			}
+
+			// Connection returned without error
+			connectionOk = true
+			if c.client.Store.ID != nil {
+				jid := c.client.Store.ID.String()
+				select {
+				case c.AuthCompleteEvents <- AuthenticationComplete{JID: jid}:
+				default:
+				}
+			}
+			// Don't return immediately - wait for connection event or timeout
+			// to ensure we're truly connected
+			continue
+
 		case <-c.ConnectionEvents:
-			// Successfully connected
+			// Explicit connection confirmed
+			connectionOk = true
+			if c.client.Store.ID != nil {
+				jid := c.client.Store.ID.String()
+				select {
+				case c.AuthCompleteEvents <- AuthenticationComplete{JID: jid}:
+				default:
+				}
+			}
 			return nil
 
 		case <-timeout:
+			// If we got any sign of connection, consider it success
+			if connectionOk {
+				return nil
+			}
+			// Check if client is actually connected
+			if c.client.IsConnected() {
+				if c.client.Store.ID != nil {
+					jid := c.client.Store.ID.String()
+					select {
+					case c.AuthCompleteEvents <- AuthenticationComplete{JID: jid}:
+					default:
+					}
+				}
+				return nil
+			}
 			return fmt.Errorf("reconnection timeout - check internet connection")
 
 		case <-ctx.Done():
@@ -188,7 +224,7 @@ func (c *Client) connectWithQR(ctx context.Context) error {
 
 	// Track if we've received first QR
 	qrReceived := false
-	
+
 	// Start connection in background with proper context
 	connectDone := make(chan error, 1)
 	go func() {
@@ -204,7 +240,7 @@ func (c *Client) connectWithQR(ctx context.Context) error {
 				// QR code received, send to UI
 				qrReceived = true
 				code := evt.Code
-				
+
 				// Send QR code to event channel (non-blocking)
 				select {
 				case c.QRCodeEvents <- QRCodeMessage{Code: code}:
@@ -212,7 +248,7 @@ func (c *Client) connectWithQR(ctx context.Context) error {
 				case <-ctxWithTimeout.Done():
 					return ctxWithTimeout.Err()
 				}
-				
+
 			} else if evt.Event == "success" {
 				// Authentication successful - QR was scanned
 				if c.client.Store.ID != nil {

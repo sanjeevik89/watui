@@ -3,6 +3,7 @@ package ui
 import (
 	"context"
 	"fmt"
+	"os"
 	"strings"
 	"time"
 
@@ -11,6 +12,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 	"github.com/mdp/qrterminal"
+	"github.com/sanjeevik89/watui/internal/config"
 	"github.com/sanjeevik89/watui/internal/whatsapp"
 	"github.com/sanjeevik89/watui/pkg/types"
 )
@@ -56,7 +58,7 @@ type authErrorMsg struct {
 // Model is the main TUI model
 type Model struct {
 	// WhatsApp client
-	waClient *whatsapp.Client
+	waClient *whatsapp.BridgeClient
 	ctx      context.Context
 	cancel   context.CancelFunc
 
@@ -75,30 +77,42 @@ type Model struct {
 	activeChat string
 
 	// UI Components
-	sidebar    sidebarModel
-	chatPane   viewport.Model
-	input      textinput.Model
-	statusBar  string
+	sidebar   sidebarModel
+	chatPane  viewport.Model
+	input     textinput.Model
+	statusBar string
 
 	// Dimensions
 	width  int
 	height int
 
 	// State
-	mode       string // "login", "normal", "input"
-	err        error
-	helpText   string
-	qrCode     string // Current QR code to display
+	mode     string // "login", "normal", "input"
+	err      error
+	helpText string
+	qrCode   string // Current QR code to display
 }
 
 type sidebarModel struct {
 	contacts    []types.Contact
 	selectedIdx int
 	scrollPos   int
+	currentPage int // 0-indexed page number
+	pageSize    int // 10 contacts per page
 }
 
-// NewModel creates a new TUI model
+// NewModel creates a new TUI model (for backward compatibility)
+// Deprecated: Use NewModelWithConfig instead
 func NewModel(dbPath string) (Model, error) {
+	cfg := &config.Config{
+		DBPath:    dbPath,
+		BridgeURL: "http://localhost:8080",
+	}
+	return NewModelWithConfig(cfg)
+}
+
+// NewModelWithConfig creates a new TUI model with configuration
+func NewModelWithConfig(cfg *config.Config) (Model, error) {
 	// Initialize text input for message composition
 	ti := textinput.New()
 	ti.Placeholder = "Type a message..."
@@ -106,10 +120,10 @@ func NewModel(dbPath string) (Model, error) {
 	// Initialize viewport for chat display
 	vp := viewport.New(80, 20)
 
-	// Create WhatsApp client
-	waClient, err := whatsapp.NewClient(dbPath)
-	if err != nil {
-		return Model{}, fmt.Errorf("failed to create WhatsApp client: %w", err)
+	// Create WhatsApp bridge client
+	waClient := whatsapp.NewBridgeClient(cfg.BridgeURL)
+	if waClient == nil {
+		return Model{}, fmt.Errorf("failed to create WhatsApp bridge client")
 	}
 
 	// Create cancellable context
@@ -131,25 +145,96 @@ func NewModel(dbPath string) (Model, error) {
 		width:         100,
 		height:        30,
 		mode:          "login",
-		helpText:      "Scanning QR code... Scan with WhatsApp on your phone",
+		helpText:      "Bridge mode",
 		qrCode:        "",
 		sidebar: sidebarModel{
 			contacts:    []types.Contact{},
 			selectedIdx: 0,
 			scrollPos:   0,
+			currentPage: 0,
+			pageSize:    10,
 		},
 	}
 
-	// Update status based on existing session
-	if waClient.HasExistingSession() {
-		m.statusBar = "🟡 Reconnecting with existing session..."
-		m.helpText = "Reconnecting to WhatsApp... Please wait"
+	// Try to load real contacts on startup
+	// This gives immediate feedback if the bridge database exists
+	if err := m.loadRealContacts(); err == nil && len(m.sidebar.contacts) > 0 {
+		// Real data loaded successfully
+		m.authenticated = true
+		m.statusBar = "🟢 Loaded from Bridge Database"
+		m.helpText = "Connected to WhatsApp Bridge - showing real chats"
+		m.mode = "chat"
 	} else {
-		m.statusBar = "🔴 Waiting for QR scan..."
-		m.helpText = "Scanning QR code... Scan with WhatsApp on your phone"
+		// Fall back to waiting for authentication
+		if waClient.HasExistingSession() {
+			m.statusBar = "🟡 Reconnecting with existing session..."
+			m.helpText = "Reconnecting to WhatsApp... Please wait"
+		} else {
+			m.statusBar = "🔴 Waiting for QR scan..."
+			m.helpText = "Scanning QR code... Scan with WhatsApp on your phone"
+		}
 	}
 
 	return m, nil
+}
+
+// loadRealContacts loads contacts from the WhatsApp bridge
+func (m *Model) loadRealContacts() error {
+	logFile, _ := os.OpenFile("/tmp/watui-debug.log", os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0644)
+	if logFile != nil {
+		defer logFile.Close()
+		fmt.Fprintf(logFile, "[%s] loadRealContacts - starting\n", time.Now().Format("15:04:05"))
+	}
+
+	fmt.Printf("[DEBUG] loadRealContacts - starting\n")
+	contacts, err := m.waClient.GetContactsFromDatabase()
+	if err != nil {
+		// Fallback to sample contacts if bridge fails
+		if logFile != nil {
+			fmt.Fprintf(logFile, "[%s] loadRealContacts - error getting contacts: %v, falling back to samples\n", time.Now().Format("15:04:05"), err)
+		}
+		fmt.Printf("[DEBUG] loadRealContacts - error getting contacts: %v, falling back to samples\n", err)
+		m.addSampleContacts()
+		return nil
+	}
+
+	if logFile != nil {
+		fmt.Fprintf(logFile, "[%s] loadRealContacts - got %d contacts\n", time.Now().Format("15:04:05"), len(contacts))
+	}
+	fmt.Printf("[DEBUG] loadRealContacts - got %d contacts\n", len(contacts))
+
+	if len(contacts) == 0 {
+		// No real contacts yet, use samples
+		if logFile != nil {
+			fmt.Fprintf(logFile, "[%s] loadRealContacts - no contacts returned, using samples\n", time.Now().Format("15:04:05"))
+		}
+		fmt.Printf("[DEBUG] loadRealContacts - no contacts returned, using samples\n")
+		m.addSampleContacts()
+		return nil
+	}
+
+	// Load real contacts
+	if logFile != nil {
+		fmt.Fprintf(logFile, "[%s] loadRealContacts - loading %d real contacts\n", time.Now().Format("15:04:05"), len(contacts))
+	}
+	fmt.Printf("[DEBUG] loadRealContacts - loading %d real contacts\n", len(contacts))
+	for _, contact := range contacts {
+		m.contacts[contact.JID] = contact
+		m.sidebar.contacts = append(m.sidebar.contacts, contact)
+
+		// Load messages for each contact
+		messages, err := m.waClient.GetMessagesFromDatabase(contact.JID, 50)
+		if err == nil && len(messages) > 0 {
+			m.messages[contact.JID] = messages
+		}
+	}
+
+	if logFile != nil {
+		fmt.Fprintf(logFile, "[%s] loadRealContacts - complete, loaded %d contacts\n", time.Now().Format("15:04:05"), len(contacts))
+	}
+	fmt.Printf("[DEBUG] loadRealContacts - complete, loaded %d contacts\n", len(contacts))
+
+	return nil
 }
 
 func (m *Model) addSampleContacts() {
@@ -375,20 +460,8 @@ func (m Model) listenForMessages() tea.Cmd {
 		select {
 		case msgEvent := <-m.waClient.MessageEvents:
 			if msgEvent != nil {
-				// Handle incoming message
-				clientID := m.waClient.GetClientID()
-				isOwn := strings.HasPrefix(msgEvent.Info.Sender.String(), clientID)
-				
-				msg := types.Message{
-					ID:        msgEvent.Info.ID,
-					From:      msgEvent.Info.Sender.String(),
-					Text:      msgEvent.Message.GetConversation(),
-					Timestamp: msgEvent.Info.Timestamp,
-					Delivered: true,
-					Read:      msgEvent.Info.Timestamp.Before(time.Now().Add(5 * time.Second)),
-					IsOwn:     isOwn,
-				}
-				return waEventMsg{message: msg}
+				// The UniversalClient now sends types.Message directly
+				return waEventMsg{message: *msgEvent}
 			}
 
 		case <-m.waClient.ConnectionEvents:
@@ -458,8 +531,11 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.mode = "normal"
 		m.statusBar = "🟢 Authenticated"
 		m.input.Focus()
-		// Load sample contacts
-		m.addSampleContacts()
+		// Load real contacts from the bridge
+		if err := m.loadRealContacts(); err != nil {
+			// Fallback to sample if loading fails
+			m.addSampleContacts()
+		}
 		// Start listening for messages
 		return m, m.listenForMessages()
 
@@ -543,6 +619,23 @@ func (m Model) handleKeyPress(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.selectContact()
 		}
 
+	case "n":
+		// Next page
+		totalPages := (len(m.sidebar.contacts) + m.sidebar.pageSize - 1) / m.sidebar.pageSize
+		if m.sidebar.currentPage < totalPages-1 {
+			m.sidebar.currentPage++
+			m.sidebar.selectedIdx = 0 // Reset selection to first on new page
+			m.selectContact()
+		}
+
+	case "p":
+		// Previous page
+		if m.sidebar.currentPage > 0 {
+			m.sidebar.currentPage--
+			m.sidebar.selectedIdx = 0 // Reset selection to first on new page
+			m.selectContact()
+		}
+
 	case "enter":
 		if m.activeChat != "" && m.mode == "normal" {
 			m.mode = "input"
@@ -574,8 +667,11 @@ func (m Model) handleKeyPress(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 }
 
 func (m *Model) selectContact() {
-	if m.sidebar.selectedIdx >= 0 && m.sidebar.selectedIdx < len(m.sidebar.contacts) {
-		contact := m.sidebar.contacts[m.sidebar.selectedIdx]
+	// Calculate actual index based on pagination
+	actualIdx := m.sidebar.currentPage*m.sidebar.pageSize + m.sidebar.selectedIdx
+
+	if actualIdx >= 0 && actualIdx < len(m.sidebar.contacts) {
+		contact := m.sidebar.contacts[actualIdx]
 		m.activeChat = contact.JID
 
 		// Load messages for this contact if they exist
@@ -697,7 +793,18 @@ func (m Model) renderSidebar() string {
 		Foreground(lipgloss.Color("10")).
 		Render("Chats\n")
 
-	for i, contact := range m.sidebar.contacts {
+	// Calculate pagination
+	totalChats := len(m.sidebar.contacts)
+	totalPages := (totalChats + m.sidebar.pageSize - 1) / m.sidebar.pageSize
+	startIdx := m.sidebar.currentPage * m.sidebar.pageSize
+	endIdx := startIdx + m.sidebar.pageSize
+	if endIdx > totalChats {
+		endIdx = totalChats
+	}
+
+	// Show chats for current page
+	for i := startIdx; i < endIdx; i++ {
+		contact := m.sidebar.contacts[i]
 		style := lipgloss.NewStyle().
 			Padding(0, 1)
 
@@ -715,6 +822,14 @@ func (m Model) renderSidebar() string {
 
 		line := fmt.Sprintf("%s %s%s\n", icon, contact.Name, unreadBadge)
 		content += style.Render(line)
+	}
+
+	// Add pagination info
+	paginationText := fmt.Sprintf("Page %d/%d (n/p)", m.sidebar.currentPage+1, totalPages)
+	if totalPages > 1 {
+		content += lipgloss.NewStyle().
+			Foreground(lipgloss.Color("8")).
+			Render("\n" + paginationText)
 	}
 
 	return lipgloss.NewStyle().
@@ -741,8 +856,8 @@ func (m Model) renderChatPane() string {
 			Width(chatWidth).
 			Height(chatHeight).
 			Padding(2, 2).
-		Border(lipgloss.NormalBorder()).
-		BorderRight(true).
+			Border(lipgloss.NormalBorder()).
+			BorderRight(true).
 			BorderForeground(lipgloss.Color("8")).
 			Render(placeholder)
 	}

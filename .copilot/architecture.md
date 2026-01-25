@@ -4,9 +4,10 @@
 
 **WaTUI** is a high-fidelity, cross-platform Terminal User Interface (TUI) for WhatsApp, optimized for performance and keyboard-centric navigation with Vim bindings.
 
+**Architecture:** Bridge Mode (communicates with WhatsApp Bridge via REST API)  
 **Status:** Active Development  
 **Language:** Go 1.21+  
-**Last Updated:** 2026-01-24
+**Last Updated:** 2026-01-25
 
 ---
 
@@ -16,121 +17,173 @@
 |-----------|-----------|-----------|
 | TUI Framework | Bubble Tea (The Elm Architecture) | Declarative, efficient, pure Go |
 | Styling | Lipgloss | Composable styling for TUI |
-| WhatsApp Protocol | WhatsMeow | Pure Go WhatsApp client library |
-| Database | modernc.org/sqlite | Pure Go, CGO-free, cross-compilable |
-| QR Generation | go-qrcode | Simple QR code generation |
+| Backend Bridge | WhatsApp Bridge (separate process) | Handles WhatsApp protocol, manages persistence |
+| HTTP Client | net/http | Built-in, efficient REST API communication |
+| Database | SQLite (read-only) | Access to bridge's message history |
+| QR Generation | Display from bridge | Bridge handles authentication |
 
 ---
 
 ## Architecture Principles
 
-### 1. The Async Bridge Pattern
+### 1. The Bridge Pattern
 
-The application operates two concurrent loops that must never directly interfere:
+WaTUI now uses a **separation of concerns** architecture:
 
-#### UI Loop (Main Thread)
-- **Owner:** Bubble Tea
-- **Role:** Handles user input, renders UI, manages view state
-- **Update Frequency:** 16ms (60 FPS target)
-
-#### Network Loop (Background Goroutine)
-- **Owner:** WhatsMeow
-- **Role:** Manages WhatsApp connection, processes incoming messages
-- **Update Frequency:** Event-driven (as messages arrive)
-
-#### Communication Channel
-
-```go
-// In main/init
-eventChan := make(chan waEventMsg, 100)
-
-// In WhatsMeow handler
-func handleNewMessage(evt *events.Message) {
-    msg := newMsgMsg{
-        from: evt.Info.Sender,
-        text: evt.Message.Conversation,
-        time: evt.Info.Timestamp,
-    }
-    select {
-    case eventChan <- msg:
-    default:
-        // Buffer full, drop event (graceful degradation)
-    }
-}
-
-// In Bubble Tea Update()
-case waEventMsg:
-    // Only HERE do we update the model
-    m.messages[msg.from] = append(m.messages[msg.from], msg)
-    return m, nil
+```
+┌─────────────────────────────────────────────────┐
+│ Terminal (User)                                 │
+└────────┬────────────────────────────────────────┘
+         │
+         ↓
+┌─────────────────────────────────────────────────┐
+│ WaTUI (This Process) - TUI Only                 │
+│ • Bubble Tea event loop                         │
+│ • User input handling                           │
+│ • UI rendering                                  │
+│ • HTTP API calls to bridge                      │
+└────────┬────────────────────────────────────────┘
+         │
+         │ HTTP REST API (localhost:8080)
+         │ • GET /api/chats
+         │ • GET /api/messages
+         │ • POST /api/send
+         ↓
+┌─────────────────────────────────────────────────┐
+│ WhatsApp Bridge (Separate Process)              │
+│ • whatsmeow client                              │
+│ • SQLite message database                       │
+│ • Event handling                                │
+│ • Message synchronization                       │
+│ • QR code authentication                        │
+└────────┬────────────────────────────────────────┘
+         │
+         ↓ whatsmeow protocol
+    WhatsApp Servers
 ```
 
-**Critical Rule:** NEVER update the UI model directly from a WhatsMeow callback. Always use the event channel.
+**Key Benefits:**
+- WaTUI is lightweight (just UI, ~10-20 MB)
+- Bridge handles all WhatsApp complexity
+- Can run bridge separately or on another machine
+- WaTUI doesn't need CGO or direct whatsmeow integration
+- Graceful degradation (show cached data if bridge unavailable)
 
 ---
 
-### 2. CGO Constraints
+### 2. Request-Response Pattern
 
-**Requirement:** `CGO_ENABLED=0` MUST be maintained for all builds.
+Unlike direct mode, WaTUI now uses HTTP requests:
 
-#### Why?
-- Enables easy cross-compilation (Linux ARM64, macOS, Windows)
-- Simplifies distribution (no C compiler or system libs required)
-- Improves security (no C dependency vulnerabilities)
+```go
+// Get contacts from bridge
+GET /api/chats
+→ Returns JSON array of contacts with presence info
 
-#### Implications
-- ✅ **Use:** `modernc.org/sqlite` (Pure Go)
-- ❌ **Never:** `mattn/go-sqlite3` (requires CGO)
-- ✅ **Use:** `github.com/go-echarts/go-echarts` (Pure Go)
-- ❌ **Never:** C-binding libraries
+// Get messages from a chat
+GET /api/messages?chat_jid=<jid>&limit=50
+→ Returns JSON array of messages
 
-#### Build Command
+// Send a message (async)
+POST /api/send
+→ Bridge handles delivery and async confirmation
+
+// Check auth status
+GET /api/auth
+→ Returns whether bridge is authenticated
+```
+
+**Implications:**
+- No direct event subscriptions (WatUI polls or receives via API)
+- Network latency added (typically 10-50ms)
+- Better fault isolation (bridge crash doesn't crash UI)
+- Easier to debug (inspect HTTP traffic with curl/Postman)
+
+---
+
+### 3. CGO Freedom
+
+**WaTUI is fully CGO-free:**
+
 ```bash
 CGO_ENABLED=0 go build -o watui ./cmd/watui
 ```
 
+**Why this matters:**
+- ✅ Cross-compile to any platform (Linux ARM64, Windows, macOS)
+- ✅ No C compiler required to build
+- ✅ Single binary, no dependencies
+- ✅ Smaller attack surface
+- ✅ Easier distribution
+
+**Bridge runs separately** (can have CGO if needed for performance).
+
 ---
 
-### 3. UI Layout Architecture
+## Architecture Overview
+
+### 1. UI Loop (Bubble Tea)
 
 ```
-┌─────────────────────────────────────────────────┐
-│ Status Bar (Connection, Unread Count)           │
-├──────────────┬──────────────────────────────────┤
-│              │                                  │
-│   Sidebar    │        Chat Pane                 │
-│   30% Fixed  │        (Viewport)                │
-│   or Left    │        70% Dynamic               │
-│              │        (Scrollable)              │
-│  • Contact   │  [Conversation History]          │
-│    List      │  • Messages with timestamps      │
-│  • Presence  │  • Status indicators             │
-│    Indicator │                                  │
-├──────────────┴──────────────────────────────────┤
-│ Input Area (TextInput + Send Button)            │
-└─────────────────────────────────────────────────┘
+Input Event
+    ↓
+Update() receives message
+    ↓
+Make HTTP call to bridge (if needed)
+    ↓
+Return Model + Cmd
+    ↓
+View() renders to string
+    ↓
+Terminal displays
 ```
 
-#### Components
+**HTTP Calls:**
+- `GET /api/chats` → Load contact list
+- `GET /api/messages?chat_jid=X` → Load message history
+- `POST /api/send` → Send message (returns immediately)
 
-**Sidebar**
-- Fixed width (30 chars or configurable)
-- Scrollable contact list
-- Current selection highlighted
-- Presence dots (🟢 online, ⚫ offline)
-- Unread count badges
+---
 
-**Chat Pane**
-- Uses `viewport.Model` for scrolling
-- Displays message history
-- Shows timestamps and delivery status
-- Supports rich formatting (italics, bold via Lipgloss)
+### 2. Message Flow
 
-**Input Area**
-- `textinput.Model` for message composition
-- Send button or keyboard shortcut (Ctrl+Enter)
-- Character counter (optional)
-- Typing indicator feedback
+```
+User Types Message
+    ↓
+Press Enter
+    ↓
+Update() → Optimistically add to Model.messages
+    ↓
+Return Cmd → sendMessageCmd()
+    ↓
+Cmd makes HTTP POST /api/send to bridge
+    ↓
+Bridge returns {success: true}
+    ↓
+Update() receives messageSentMsg
+    ↓
+Mark message as sent (delivered: true)
+```
+
+**Key Difference from Direct Mode:**
+- No blocking on send (returns immediately)
+- Bridge handles actual WhatsApp transmission
+- WatUI updates UI optimistically
+
+---
+
+### 3. Data Loading
+
+**On startup:**
+1. Try to load contacts from `/api/chats`
+2. If available → Show real contacts
+3. If unavailable → Fall back to sample data
+4. Show "Loading..." status
+
+**On contact selection:**
+1. Call `/api/messages?chat_jid=<jid>&limit=50`
+2. Display message history
+3. Paginate if user scrolls
 
 ---
 
@@ -140,12 +193,10 @@ CGO_ENABLED=0 go build -o watui ./cmd/watui
 
 ```go
 type Model struct {
-    // Connection
-    client   *whatsmeow.Client
-    store    *store.SQLiteStore
-    connected bool
+    // API Configuration
+    bridgeURL string  // e.g., "http://localhost:8080"
     
-    // Data
+    // Data (cached from bridge)
     contacts    map[string]Contact      // JID -> Contact
     messages    map[string][]Message    // JID -> Messages
     activeChat  string                  // Current JID
@@ -156,18 +207,11 @@ type Model struct {
     input     textinput.Model
     
     // State
-    width, height int
-    err           error
-}
-
-type Message struct {
-    ID          string
-    From        string    // JID
-    Text        string
-    Timestamp   time.Time
-    Delivered   bool
-    Read        bool
-    MediaURL    string    // For future media support
+    width, height      int
+    authenticated      bool
+    loading            bool
+    lastSyncTime       time.Time
+    err                error
 }
 
 type Contact struct {
@@ -177,79 +221,82 @@ type Contact struct {
     Presence bool
     Icon     string    // "🟢" or "⚫"
 }
-```
 
-### Optimistic Updates
-
-When sending a message:
-
-```go
-case "enter":  // User presses Enter
-    text := m.input.Value()
-    
-    // 1. Optimistically add to local model
-    msg := Message{
-        ID:        generateID(),
-        From:      m.client.Store.ID.String(),
-        Text:      text,
-        Timestamp: time.Now(),
-        Delivered: false,  // Not delivered yet
-        Read:      true,   // User's message
-    }
-    m.messages[m.activeChat] = append(m.messages[m.activeChat], msg)
-    
-    // 2. Clear input
-    m.input.SetValue("")
-    
-    // 3. Return async command to send
-    return m, sendMessageCmd(m.client, m.activeChat, text)
-
-// sendMessageCmd sends the message asynchronously
-func sendMessageCmd(client *whatsmeow.Client, to, text string) tea.Cmd {
-    return func() tea.Msg {
-        resp, err := client.SendMessage(context.Background(), types.JID{...}, &waProto.Message{
-            Conversation: proto.String(text),
-        })
-        if err != nil {
-            return errorMsg{err}
-        }
-        return messageSentMsg{
-            msgID: resp,
-            jid:   to,
-        }
-    }
+type Message struct {
+    ID        string
+    From      string    // Sender JID or name
+    Text      string
+    Timestamp time.Time
+    Delivered bool
+    Read      bool
+    IsOwn     bool      // true if user's message
 }
 ```
 
-### Persistence
+### Data Lifecycle
 
-**Active State:** Kept in `Model` struct for fast UI rendering.
+**Contacts:**
+1. Loaded once on startup via `/api/chats`
+2. Cached in `Model.contacts`
+3. Updated if user refreshes (Ctrl+R)
+4. Presence updated periodically (if API provides)
 
-**Persistent State:** SQLite for recovery and offline support.
-
-```go
-// On startup
-func (m *Model) loadState() error {
-    chats, err := m.store.GetChatHistory(m.activeChat, 50)
-    m.messages[m.activeChat] = chats
-    return err
-}
-
-// On message received
-func (m *Model) saveMessage(msg Message) error {
-    return m.store.SaveMessage(msg)
-}
-```
+**Messages:**
+1. Loaded on-demand when contact selected
+2. Cached in `Model.messages[chatJID]`
+3. New messages received via polling or HTTP
+4. Older messages loaded on pagination
 
 ---
 
-## The Elm Architecture
+## Concurrency Model
 
-WaTUI follows **The Elm Architecture** via Bubble Tea:
+```
+┌──────────────────────────────────────────────┐
+│ WaTUI Process                                │
+├──────────────────────────────────────────────┤
+│                                              │
+│ ┌──────────────────────────────────────────┐ │
+│ │ Tea.Run(model) [MAIN LOOP]               │ │
+│ │ ├─ Input Handler (blocking)              │ │
+│ │ ├─ Update() [Synchronous]                │ │
+│ │ ├─ Cmd execution [Async]                 │ │
+│ │ └─ View() [Render]                       │ │
+│ └──────────────────────────────────────────┘ │
+│                                              │
+│ ┌──────────────────────────────────────────┐ │
+│ │ HTTP Client (via Cmd goroutine)          │ │
+│ │ ├─ GET /api/chats                        │ │
+│ │ ├─ GET /api/messages                     │ │
+│ │ ├─ POST /api/send                        │ │
+│ │ └─ GET /api/auth                         │ │
+│ └──────────────────────────────────────────┘ │
+│                                              │
+└──────────────────────────────────────────────┘
+         HTTP over localhost:8080
+                    ↓
+┌──────────────────────────────────────────────┐
+│ WhatsApp Bridge Process (Separate)           │
+│ • whatsmeow client                           │
+│ • SQLite database                            │
+│ • Event loop (WhatsMeow)                     │
+│ • REST API handlers                          │
+└──────────────────────────────────────────────┘
+```
+
+**Key Points:**
+- Bubble Tea runs the main thread (UI event loop)
+- HTTP requests run in Cmd goroutines (non-blocking)
+- No direct interaction with WhatsMeow
+- No buffered channels needed (HTTP handles queueing)
+
+---
+
+## The Elm Architecture (Updated for Bridge)
 
 ```
 ┌──────────────┐
-│   Model      │  (State)
+│   Model      │  (State - cached data from bridge)
 └──────┬───────┘
        │
        ↓
@@ -265,40 +312,51 @@ WaTUI follows **The Elm Architecture** via Bubble Tea:
 └──────────────┘
        ↑
        │
-    Input
+    Input + HTTP responses
 ```
 
-### Flow
+### Flow with Bridge
 
 1. **User Input** → Keyboard event
-2. **Update()** → Process event, return new Model + Cmd
-3. **Cmd** → Execute side effects (network, DB, etc.)
-4. **Msg** → Result of Cmd
-5. **Update()** again → Process result
-6. **View()** → Render current Model to string
+2. **Update()** → Process event
+   - May return HTTP Cmd
+3. **Cmd** → Execute HTTP call to bridge
+4. **HTTP Response** → Converted to Message
+5. **Update()** again → Process response
+6. **View()** → Render current Model
 7. **Display** → Terminal refreshes
 
 ### Message Types
 
 ```go
-type waEventMsg struct {
-    from      string
-    text      string
-    timestamp time.Time
+// User input messages
+type sendMessageMsg struct {
+    text string
+}
+
+// API response messages
+type contactsLoadedMsg struct {
+    contacts []Contact
+}
+
+type messagesLoadedMsg struct {
+    chatJID  string
+    messages []Message
 }
 
 type messageSentMsg struct {
     msgID string
-    jid   string
+    time  time.Time
+}
+
+// Status messages
+type loadingMsg struct {
+    isLoading bool
+    status    string
 }
 
 type errorMsg struct {
     err error
-}
-
-type connectionStatusMsg struct {
-    connected bool
-    reason    string
 }
 ```
 
@@ -306,65 +364,114 @@ type connectionStatusMsg struct {
 
 ## Key Components
 
-### 1. Contact Manager
-- Fetches contacts from WhatsMeow
-- Caches in SQLite
-- Updates presence status
-- Filters by JID type (user `@s.whatsapp.net` vs group `@g.us`)
+### 1. BridgeClient
+Located in `internal/whatsapp/bridge_client.go`
 
-### 2. Message Handler
-- Receives from WhatsMeow event handler
-- Sends to event channel
-- Processed in Bubble Tea Update()
-- Persisted to SQLite
+**Responsibilities:**
+- Make HTTP requests to bridge
+- Parse JSON responses
+- Convert bridge format to WatUI types
+- Handle network errors gracefully
 
-### 3. UI Renderer
-- Uses Lipgloss for styling
-- Viewport for scrolling
-- TextInput for message composition
-- Responsive to terminal resize
+**Key Methods:**
+```go
+func (bc *BridgeClient) GetContactsFromDatabase() ([]types.Contact, error)
+func (bc *BridgeClient) GetMessagesFromDatabase(chatJID string, limit int) ([]types.Message, error)
+func (bc *BridgeClient) SendMessage(recipient, text string) error
+```
 
-### 4. Database Layer
-- SQLite with migrations
-- Stores: Contacts, Messages, Session
-- Supports full-text search (future)
-- Periodic cleanup (old messages)
+### 2. Model (UI State)
+Located in `internal/ui/model.go`
+
+**Responsibilities:**
+- Maintain cached contact/message data
+- Handle user interactions
+- Coordinate with BridgeClient
+- Render to terminal
+
+**Key Methods:**
+```go
+func (m *Model) loadRealContacts() error
+func (m *Model) selectContact(jid string) error
+func (m *Model) sendMessage(text string) tea.Cmd
+```
+
+### 3. View Rendering
+Located in `internal/ui/` (model.go, styles.go)
+
+**Renders:**
+- Sidebar with contact list
+- Chat pane with message history
+- Input area for composition
+- Status bar with connection info
+
+### 4. HTTP Communication
+Uses standard `net/http` with:
+- 10-second timeout per request
+- JSON request/response encoding
+- Error handling and retry logic
+- No connection pooling (keep-alive handled by net/http)
 
 ---
 
-## Concurrency Model
+## Bridge API Contract
 
-```
-┌─────────────────────────────────────────┐
-│ main()                                  │
-├─────────────────────────────────────────┤
-│                                         │
-│ ┌─────────────────────────────────────┐ │
-│ │ Tea.Run(model) [MAIN LOOP]          │ │
-│ │ ├─ Input Handler                    │ │
-│ │ ├─ Update() [Synchronous]           │ │
-│ │ └─ View() [Render]                  │ │
-│ └─────────────────────────────────────┘ │
-│                                         │
-│ ┌─────────────────────────────────────┐ │
-│ │ WhatsMeow.Connect() [BG GOROUTINE]  │ │
-│ │ ├─ Event Loop                       │ │
-│ │ ├─ Message Handler → eventChan      │ │
-│ │ └─ Connection Manager               │ │
-│ └─────────────────────────────────────┘ │
-│                                         │
-│ eventChan (buffered, 100 items)        │
-│ ↑                                       │
-│ └─ WhatsMeow callbacks                 │
-│                                         │
-└─────────────────────────────────────────┘
+### GET /api/chats
+
+**Response:**
+```json
+{
+  "success": true,
+  "message": "Retrieved 5 chats",
+  "chats": [
+    {
+      "jid": "120363420065236865@g.us",
+      "name": "Team Group",
+      "is_group": true,
+      "last_msg": "2025-01-25 18:30",
+      "unread": 0,
+      "online": true
+    }
+  ]
+}
 ```
 
-**Key Points:**
-- Bubble Tea runs the main thread (blocking)
-- WhatsMeow runs in a background goroutine
-- Communication via buffered channel
-- No direct model mutations from background goroutine
+### GET /api/messages?chat_jid={jid}&limit={n}
+
+**Response:**
+```json
+{
+  "success": true,
+  "message": "Retrieved 25 messages",
+  "messages": [
+    {
+      "id": "msg_xyz",
+      "from": "919840046900",
+      "text": "Hello there!",
+      "is_from_me": false,
+      "timestamp": 1737817800
+    }
+  ]
+}
+```
+
+### POST /api/send
+
+**Request:**
+```json
+{
+  "recipient": "919840046900@s.whatsapp.net",
+  "message": "Hi!"
+}
+```
+
+**Response:**
+```json
+{
+  "success": true,
+  "message": "Message sent"
+}
+```
 
 ---
 
@@ -372,57 +479,64 @@ type connectionStatusMsg struct {
 
 ### Adding a New Feature
 
-1. **Define Message Type**
+1. **Define API call** (if needed)
+   - What bridge endpoint?
+   - Request/response format?
+
+2. **Define Message Type**
    ```go
    type myFeatureMsg struct {
        data string
    }
    ```
 
-2. **Add Model Field**
+3. **Add Model Field**
    ```go
    type Model struct {
-       featureState string
+       featureData string
    }
    ```
 
-3. **Implement Update Handler**
+4. **Implement Update Handler**
    ```go
    case myFeatureMsg:
-       m.featureState = msg.data
+       m.featureData = msg.data
        return m, nil
    ```
 
-4. **Update View**
+5. **Create Cmd for HTTP call**
    ```go
-   view += renderFeature(m.featureState)
-   ```
-
-5. **Create Cmd if Async**
-   ```go
-   func featureCmd() tea.Cmd {
+   func (m *Model) loadFeatureCmd() tea.Cmd {
        return func() tea.Msg {
-           // Async work
-           return myFeatureMsg{...}
+           resp, err := http.Get(m.bridgeURL + "/api/feature")
+           // Parse and return myFeatureMsg
        }
    }
    ```
 
-### Testing Components
+6. **Update View**
+   ```go
+   view += renderFeature(m.featureData)
+   ```
+
+### Testing
 
 ```go
-// Unit test Update logic
-func TestUpdate(t *testing.T) {
-    m := Model{...}
-    newM, _ := m.Update(myMsg{})
-    assert.Equal(t, expectedState, newM.state)
-}
-
-// Test View rendering
-func TestView(t *testing.T) {
-    m := Model{width: 80, height: 24}
-    view := m.View()
-    assert.Contains(t, view, "expected text")
+// Mock bridge response
+func TestLoadContacts(t *testing.T) {
+    // Create mock HTTP server
+    server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+        json.NewEncoder(w).Encode(ChatsResponse{
+            Chats: []ChatInfo{...},
+        })
+    }))
+    defer server.Close()
+    
+    // Test BridgeClient
+    client := NewBridgeClient(server.URL)
+    contacts, err := client.GetContactsFromDatabase()
+    assert.NoError(t, err)
+    assert.Len(t, contacts, expectedCount)
 }
 ```
 
@@ -431,91 +545,88 @@ func TestView(t *testing.T) {
 ## Performance Considerations
 
 ### Memory
-- Keep only recent messages in `Model.messages` (e.g., last 100)
-- Archive older messages to SQLite only
-- Paginate history loading on demand
+- Keep only recent messages in `Model.messages` (last 50-100)
+- Archive older messages in bridge SQLite only
+- Load on-demand via pagination
 
 ### CPU
-- Debounce presence updates (every 30 seconds)
-- Batch message renders (don't re-render every keystroke)
-- Use viewport for efficient scrolling
+- Debounce API calls (don't refresh too frequently)
+- Use HTTP keep-alive (net/http handles automatically)
+- Cache contact list until user refreshes
 
 ### Network
-- Implement message queue for offline mode
-- Batch message sends if possible
-- Timeout after 10 seconds with retry
+- 10-second timeout per API call
+- Fall back to cached data if bridge unavailable
+- Batch operations where possible
 
 ### Build Size
-- Use `go build -ldflags="-s -w"` to strip symbols (~50% smaller)
-- Consider `upx` compression for final binary (optional)
+- Bridge runs separately (not linked into binary)
+- WaTUI binary: ~25-30 MB
+- Use `go build -ldflags="-s -w"` to reduce by ~50%
 
 ---
 
 ## Security
 
-### WhatsMeow Integration
-- QR code only valid for 60 seconds
-- Session stored in SQLite (encrypted via file permissions)
-- Device pairing required (prevents MITM)
+### Bridge Communication
+- HTTP only on localhost (no encryption needed)
+- No authentication required (local machine only)
+- If exposing over network: add TLS + auth
 
-### Message Data
-- Stored in SQLite (not encrypted at rest in current MVP)
-- Cleared on logout
-- No credentials in memory longer than needed
+### Data Storage
+- Bridge stores messages in local SQLite
+- WaTUI reads cached data only
+- No credentials stored in WaTUI
+- Session managed by bridge
 
 ### Build & Distribution
-- No hardcoded API keys or secrets
+- No hardcoded API keys
+- CGO-free for safer cross-compilation
 - Code signing for macOS (future)
-- Checksums published for verification
 
 ---
 
 ## Future Enhancements
 
-### Phase 2
-- [ ] Group chat support (parse `@g.us` JIDs)
-- [ ] Rich media (images, documents, audio)
-- [ ] Message search
-- [ ] Emoji and reactions
+### Short Term
+- WebSocket support for real-time messages (instead of polling)
+- Unread count tracking
+- Presence status updates
 
-### Phase 3
-- [ ] Desktop notifications
-- [ ] Custom themes and color schemes
-- [ ] Plugin system for extensions
-- [ ] Cloud sync (multi-device)
+### Medium Term
+- Rich media support (images, documents)
+- Message search
+- Group management
+- Emoji and reactions
 
-### Phase 4
-- [ ] Voice/video call UI (status only, not implementation)
-- [ ] Broadcast lists
-- [ ] Message encryption at rest
-- [ ] Performance profiling dashboard
+### Long Term
+- Multi-device sync
+- Cloud backup integration
+- Plugin system
+- Custom themes
 
 ---
 
-## Troubleshooting Guide
+## Troubleshooting
 
-### Common Issues
-
-#### "CGO_ENABLED=0 not set"
+### "Connection refused" error
 ```bash
-# Fix
-CGO_ENABLED=0 go build ./cmd/watui
+# Ensure bridge is running
+ps aux | grep whatsapp-bridge
+
+# Check bridge is listening on 8080
+curl http://localhost:8080/api/chats
 ```
 
-#### "Connection drops after 5 minutes"
-- WhatsMeow may need session refresh
-- Implement `events.Disconnected` handler with reconnect logic
-- Check network stability
+### No contacts appearing
+1. Is bridge authenticated? Scan QR code in bridge terminal
+2. Check `/api/chats` returns data: `curl http://localhost:8080/api/chats`
+3. Are you in "chat" mode or "login" mode?
 
-#### "UI freezes when loading history"
-- Paginate message loading instead of fetching all at once
-- Load in background goroutine, send via eventChan
-- Show "Loading..." indicator
-
-#### "SQLite file locked"
-- Ensure only one instance of WaTUI runs
-- Check file permissions in `~/.watui/`
-- Delete `.watui/session.db` and re-login if corrupted
+### Network timeout
+- Bridge may be slow
+- Increase timeout in BridgeClient
+- Check network connectivity
 
 ---
 
@@ -523,36 +634,22 @@ CGO_ENABLED=0 go build ./cmd/watui
 
 ```
 watui/
-├── cmd/
-│   └── watui/
-│       └── main.go
+├── cmd/watui/
+│   └── main.go
 ├── internal/
-│   ├── tui/
-│   │   ├── model.go
-│   │   ├── update.go
-│   │   └── view.go
 │   ├── whatsapp/
-│   │   ├── client.go
-│   │   ├── events.go
-│   │   └── message.go
-│   ├── db/
-│   │   ├── store.go
-│   │   ├── contact.go
-│   │   ├── message.go
-│   │   └── migrations.go
-│   └── ui/
-│       ├── components/
-│       │   ├── sidebar.go
-│       │   ├── chat.go
-│       │   └── input.go
-│       └── styles.go
+│   │   └── bridge_client.go  (HTTP bridge communication)
+│   ├── ui/
+│   │   ├── model.go          (state management)
+│   │   ├── view.go           (rendering)
+│   │   ├── styles.go         (styling)
+│   │   └── components/       (sidebar, chat, input)
+│   └── config/
+│       └── config.go         (bridge URL config)
+├── pkg/types/
+│   └── types.go              (Contact, Message structs)
 ├── go.mod
-├── go.sum
-├── Makefile
-└── .copilot/
-    ├── architecture.md (this file)
-    ├── patterns.md
-    └── prompts.md
+└── .copilot/architecture.md  (this file)
 ```
 
 ---
@@ -561,11 +658,11 @@ watui/
 
 - [Bubble Tea Documentation](https://github.com/charmbracelet/bubbletea)
 - [Lipgloss Styling Guide](https://github.com/charmbracelet/lipgloss)
-- [WhatsMeow Library](https://github.com/tulir/whatsmeow)
-- [Go Concurrency Patterns](https://go.dev/blog/pipelines)
+- [WhatsApp Bridge](https://github.com/lharries/whatsapp-mcp/tree/main/whatsapp-bridge)
+- [Go HTTP Client](https://golang.org/pkg/net/http/)
 
 ---
 
-**Maintained by:** Development Team  
-**Last Review:** 2026-01-24  
-**Status:** Active
+**Architecture:** Bridge Mode (REST API)  
+**Last Updated:** 2026-01-25  
+**Status:** Active Development

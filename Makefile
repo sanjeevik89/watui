@@ -2,7 +2,7 @@
 
 # Default target
 help:
-	@echo "WaTUI - WhatsApp Terminal UI"
+	@echo "WaTUI - WhatsApp Terminal UI (Bridge Mode Only)"
 	@echo ""
 	@echo "Available targets:"
 	@echo "  make build           Build for current platform"
@@ -10,14 +10,21 @@ help:
 	@echo "  make build-linux     Build for Linux (AMD64 and ARM64)"
 	@echo "  make build-darwin    Build for macOS"
 	@echo "  make build-windows   Build for Windows"
-	@echo "  make run             Run the application"
+	@echo "  make run             Run the application (bridge mode)"
 	@echo "  make test            Run tests"
 	@echo "  make clean           Remove built binaries"
 	@echo "  make lint            Run linter"
 	@echo ""
+	@echo "Setup:"
+	@echo "  1. Start the bridge: cd ../whatsapp-mcp/whatsapp-bridge && go run main.go"
+	@echo "  2. Run watui: make run"
+	@echo ""
+	@echo "Configuration:"
+	@echo "  WATUI_BRIDGE_URL     Bridge URL (default: http://localhost:8080)"
+	@echo ""
 
 build:
-	@echo "Building WaTUI for current platform..."
+	@echo "Building WaTUI for current platform (Bridge mode only)..."
 	@CGO_ENABLED=0 go build -o watui ./cmd/watui
 	@echo "✓ Built: ./watui"
 
@@ -45,7 +52,7 @@ build-windows:
 	@echo "✓ Windows build complete"
 
 run: build
-	@./watui
+	@WATUI_BRIDGE_URL=http://localhost:8080 ./watui
 
 test:
 	@echo "Running tests..."
