@@ -39,6 +39,8 @@ type reconnectMsg struct{}
 
 type tickMsg struct{}
 
+type authWaitMsg struct{} // Continue polling for auth events
+
 type qrCodeMsg struct {
 	code string
 }
@@ -61,6 +63,7 @@ type Model struct {
 	// Authentication
 	authenticated bool
 	authErr       string
+	authStartTime time.Time // Track auth start time for timeout
 
 	// Connection state
 	connected bool
@@ -304,52 +307,64 @@ func (m Model) Init() tea.Cmd {
 
 // startAuthCmd initiates WhatsApp authentication
 func (m Model) startAuthCmd() tea.Cmd {
-	return func() tea.Msg {
-		// Non-blocking: Start connection in goroutine and listen for events
-		go func() {
-			// This will populate QRCodeEvents and AuthCompleteEvents channels
-			err := m.waClient.Connect(m.ctx)
-			if err != nil {
-				// Connection failed, send error
-				select {
-				case m.waClient.QRCodeEvents <- whatsapp.QRCodeMessage{Err: err}:
-				default:
-				}
-			}
-		}()
+	// Store auth start time for timeout tracking
+	m.authStartTime = time.Now()
 
-		// Determine timeout based on session type
-		var timeoutChan <-chan time.Time
-		if m.waClient.HasExistingSession() {
-			// Existing session - shorter timeout for reconnection
-			timeoutChan = time.After(40 * time.Second)
-		} else {
-			// New session - longer timeout for QR code scan
-			timeoutChan = time.After(75 * time.Second)
-		}
-		
-		for {
+	// Start the connection in background
+	go func() {
+		err := m.waClient.Connect(m.ctx)
+		if err != nil {
+			// Connection failed, send error
 			select {
-			case qrEvent := <-m.waClient.QRCodeEvents:
-				if qrEvent.Err != nil {
-					return authErrorMsg{error: fmt.Sprintf("QR Error: %v", qrEvent.Err)}
-				}
-				if qrEvent.Code != "" {
-					return qrCodeMsg{code: qrEvent.Code}
-				}
-
-			case authEvent := <-m.waClient.AuthCompleteEvents:
-				return authCompleteMsg{jid: authEvent.JID}
-
-			case <-m.ctx.Done():
-				return authErrorMsg{error: "Authentication cancelled"}
-
-			case <-timeoutChan:
-				if m.waClient.HasExistingSession() {
-					return authErrorMsg{error: "Reconnection timeout - check internet connection"}
-				}
-				return authErrorMsg{error: "WhatsApp connection timeout - check internet"}
+			case m.waClient.QRCodeEvents <- whatsapp.QRCodeMessage{Err: err}:
+			default:
 			}
+		}
+	}()
+
+	// Return a non-blocking command that polls for events
+	return m.pollForAuthEvent()
+}
+
+// pollForAuthEvent polls for authentication events without blocking
+func (m Model) pollForAuthEvent() tea.Cmd {
+	return func() tea.Msg {
+		// Check for timeout
+		var timeoutDuration time.Duration
+		if m.waClient.HasExistingSession() {
+			timeoutDuration = 40 * time.Second
+		} else {
+			timeoutDuration = 75 * time.Second
+		}
+
+		if time.Since(m.authStartTime) > timeoutDuration {
+			if m.waClient.HasExistingSession() {
+				return authErrorMsg{error: "Reconnection timeout - check internet connection"}
+			}
+			return authErrorMsg{error: "WhatsApp connection timeout - check internet"}
+		}
+
+		// Use non-blocking select to check for events
+		select {
+		case qrEvent := <-m.waClient.QRCodeEvents:
+			if qrEvent.Err != nil {
+				return authErrorMsg{error: fmt.Sprintf("QR Error: %v", qrEvent.Err)}
+			}
+			if qrEvent.Code != "" {
+				return qrCodeMsg{code: qrEvent.Code}
+			}
+			// No code in event, continue polling (shouldn't happen)
+			return authWaitMsg{}
+
+		case authEvent := <-m.waClient.AuthCompleteEvents:
+			return authCompleteMsg{jid: authEvent.JID}
+
+		case <-m.ctx.Done():
+			return authErrorMsg{error: "Authentication cancelled"}
+
+		default:
+			// No event available, schedule next poll after short delay
+			return authWaitMsg{} // This will be handled in Update() to return the next command
 		}
 	}
 }
@@ -433,8 +448,8 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.authenticated = false
 		m.mode = "login"
 		m.statusBar = "🟡 Waiting for QR scan..."
-		// Continue listening for next QR or auth complete
-		return m, m.startAuthCmd()
+		// Continue listening for auth completion (don't restart connection)
+		return m, m.pollForAuthEvent()
 
 	case authCompleteMsg:
 		// Authentication successful
@@ -457,6 +472,12 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// Retry authentication after a delay
 		return m, tea.Tick(5*time.Second, func(t time.Time) tea.Msg {
 			return m.startAuthCmd()()
+		})
+
+	case authWaitMsg:
+		// Continue polling for auth events
+		return m, tea.Tick(100*time.Millisecond, func(t time.Time) tea.Msg {
+			return m.pollForAuthEvent()()
 		})
 
 	case tickMsg:

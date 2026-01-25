@@ -172,39 +172,45 @@ func (c *Client) connectWithExistingSession(ctx context.Context) error {
 
 // connectWithQR handles QR code based authentication
 func (c *Client) connectWithQR(ctx context.Context) error {
-	// Get QR channel for authentication
-	qrChan, _ := c.client.GetQRChannel(ctx)
+	// Create a context with timeout for the entire QR flow
+	ctxWithTimeout, cancel := context.WithTimeout(ctx, 70*time.Second)
+	defer cancel()
 
-	// Start connection in background
-	go func() {
-		err := c.client.Connect()
-		if err != nil {
-			// Send error to QR events
-			select {
-			case c.QRCodeEvents <- QRCodeMessage{Err: fmt.Errorf("failed to connect: %w", err)}:
-			default:
-			}
-		}
-	}()
+	// IMPORTANT: GetQRChannel must be called BEFORE Connect()
+	qrChan, err := c.client.GetQRChannel(ctxWithTimeout)
+	if err != nil {
+		return fmt.Errorf("failed to get QR channel: %w", err)
+	}
+
+	if qrChan == nil {
+		return fmt.Errorf("QR channel is nil")
+	}
 
 	// Track if we've received first QR
 	qrReceived := false
 	
+	// Start connection in background with proper context
+	connectDone := make(chan error, 1)
+	go func() {
+		connectDone <- c.client.Connect()
+	}()
+
 	// Listen for QR code and auth events with timeout
-	timeout := time.After(70 * time.Second)
-	
 	for {
 		select {
 		case evt := <-qrChan:
+			// WhatsMeow QR channel emits events
 			if evt.Event == "code" {
 				// QR code received, send to UI
 				qrReceived = true
 				code := evt.Code
 				
+				// Send QR code to event channel (non-blocking)
 				select {
 				case c.QRCodeEvents <- QRCodeMessage{Code: code}:
-				default:
-					// Channel full, try again
+					// Sent successfully
+				case <-ctxWithTimeout.Done():
+					return ctxWithTimeout.Err()
 				}
 				
 			} else if evt.Event == "success" {
@@ -218,11 +224,19 @@ func (c *Client) connectWithQR(ctx context.Context) error {
 				}
 				return nil
 			}
+			// Ignore other events like "timeout", "error"
 
-		case <-ctx.Done():
-			return ctx.Err()
+		case err := <-connectDone:
+			if err != nil {
+				if !qrReceived {
+					// Connection failed before QR was generated
+					return fmt.Errorf("failed to connect to WhatsApp: %w", err)
+				}
+			}
+			// Connection closed but we got QR, keep waiting for auth
+			continue
 
-		case <-timeout:
+		case <-ctxWithTimeout.Done():
 			if !qrReceived {
 				return fmt.Errorf("QR code generation timeout - WhatsApp servers may be unreachable")
 			}
