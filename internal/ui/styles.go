@@ -35,14 +35,12 @@ var (
 
 	StyleStatusConnected = lipgloss.NewStyle().
 				Foreground(lipgloss.Color("15")).
-				Background(lipgloss.Color("2")).
 				Bold(true).
 				Padding(0, 1).
 				Margin(0, 0, 0, 0)
 
 	StyleStatusDisconnected = lipgloss.NewStyle().
 				Foreground(lipgloss.Color("15")).
-				Background(lipgloss.Color("1")).
 				Bold(true).
 				Padding(0, 1)
 
@@ -50,14 +48,12 @@ var (
 	StyleSidebarHeader = lipgloss.NewStyle().
 				Bold(true).
 				Foreground(lipgloss.Color("15")).
-				Background(lipgloss.Color("6")).
 				Padding(0, 2).
 				Margin(0, 0, 1, 0).
 				BorderBottom(true).
 				BorderBottomForeground(lipgloss.Color("8"))
 
 	StyleContactSelected = lipgloss.NewStyle().
-				Background(lipgloss.Color("6")).
 				Foreground(lipgloss.Color("15")).
 				Bold(true).
 				Padding(0, 1).
@@ -74,26 +70,23 @@ var (
 				Padding(0, 1).
 				Margin(0, 0, 0, 1)
 
-	// Chat Pane
+		// Chat Pane
 	StyleChatHeader = lipgloss.NewStyle().
 			Bold(true).
 			Foreground(lipgloss.Color("15")).
-			Background(lipgloss.Color("6")).
 			Padding(0, 2).
 			Margin(0, 0, 1, 0).
 			BorderBottom(true).
 			BorderBottomForeground(lipgloss.Color("8"))
 
 	StyleMessageOwn = lipgloss.NewStyle().
-			Foreground(lipgloss.Color("0")).
-			Background(lipgloss.Color("10")).
+			Foreground(lipgloss.Color("10")).
 			Padding(0, 2).
 			Align(lipgloss.Right).
 			Margin(1, 0, 0, 0)
 
 	StyleMessageOther = lipgloss.NewStyle().
-				Foreground(lipgloss.Color("0")).
-				Background(lipgloss.Color("7")).
+				Foreground(lipgloss.Color("15")).
 				Padding(0, 2).
 				Margin(1, 0, 0, 0)
 
@@ -117,10 +110,9 @@ var (
 	StyleInput = lipgloss.NewStyle().
 			Foreground(lipgloss.Color("15"))
 
-	// Help Bar
+		// Help Bar
 	StyleHelpBar = lipgloss.NewStyle().
 			Foreground(lipgloss.Color("15")).
-			Background(lipgloss.Color("8")).
 			Padding(0, 1).
 			Margin(1, 0, 0, 0).
 			BorderTop(true).
@@ -130,7 +122,6 @@ var (
 	StyleTitle = lipgloss.NewStyle().
 			Bold(true).
 			Foreground(lipgloss.Color("15")).
-			Background(lipgloss.Color("6")).
 			Padding(0, 2)
 
 	StyleSubtitle = lipgloss.NewStyle().

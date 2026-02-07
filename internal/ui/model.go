@@ -868,7 +868,7 @@ func (m *Model) sendMessage(text string) tea.Cmd {
 }
 
 func (m *Model) updateLayout() {
-	sidebarWidth := 35 // Must match renderSidebar sidebarWidth
+	sidebarWidth := 30 // Must match renderSidebar sidebarWidth
 	chatWidth := m.width - sidebarWidth - 2
 
 	if chatWidth < 20 {
@@ -972,14 +972,14 @@ func (m Model) renderStatusBar() string {
 }
 
 func (m Model) renderSidebar() string {
-	sidebarWidth := 35
+	sidebarWidth := 30
 	// Content height (excluding header, separator, pagination)
 	accessibleHeight := m.height - 10 // Account for status bar, input, help bar + margins
 
 	var content string
 
-	// Professional header with background
-	headerText := "📋 YOUR CHATS"
+	// Header
+	headerText := "📱 CHATS"
 	if m.mode == "search" {
 		headerText = "🔎 SEARCH RESULTS"
 	}
@@ -1000,7 +1000,7 @@ func (m Model) renderSidebar() string {
 
 	// Modern separator
 	separator := StyleDivider.
-		Render("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n")
+		Render("───────────────────────────────\n")
 	content += separator
 
 	// Calculate available lines for contacts
@@ -1131,14 +1131,14 @@ func (m Model) renderSidebar() string {
 		Width(sidebarWidth).
 		Height(accessibleHeight).
 		Padding(1, 0).
-		Border(lipgloss.ThickBorder()).
+		Border(lipgloss.RoundedBorder()).
 		BorderRight(true).
 		BorderForeground(lipgloss.Color("6")).
 		Render(content)
 }
 
 func (m Model) renderChatPane() string {
-	chatWidth := m.width - 37
+	chatWidth := m.width - 32
 	chatHeight := m.height - 5
 
 	if m.activeChat == "" {
@@ -1152,7 +1152,7 @@ func (m Model) renderChatPane() string {
 			Width(chatWidth).
 			Height(chatHeight).
 			Padding(2, 2).
-			Border(lipgloss.ThickBorder()).
+			Border(lipgloss.RoundedBorder()).
 			BorderForeground(lipgloss.Color("6")).
 			Render(placeholder)
 	}
@@ -1177,7 +1177,7 @@ func (m Model) renderChatPane() string {
 
 	// Modern separator
 	separator := StyleDivider.
-		Render("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n")
+		Render("─────────────────────────────────────────────────────\n")
 	chatContent += separator
 
 	// Messages with professional message bubble styling
@@ -1248,7 +1248,7 @@ func (m Model) renderChatPane() string {
 		Width(chatWidth).
 		Height(chatHeight).
 		Padding(1, 1).
-		Border(lipgloss.ThickBorder()).
+		Border(lipgloss.RoundedBorder()).
 		BorderForeground(lipgloss.Color("6")).
 		Render(m.chatPane.View())
 }

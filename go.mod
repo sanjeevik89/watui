@@ -8,7 +8,7 @@ require (
 	github.com/charmbracelet/lipgloss v1.1.0
 	github.com/mdp/qrterminal v1.0.1
 	github.com/stretchr/testify v1.11.1
-	go.mau.fi/whatsmeow v0.0.0-20260123225751-89be06b020db
+	go.mau.fi/whatsmeow v0.0.0-20260129212019-7787ab952245
 	modernc.org/sqlite v1.44.3
 )
 
