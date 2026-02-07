@@ -1,11 +1,14 @@
 # WaTUI - WhatsApp Terminal UI
 
-A high-fidelity, cross-platform Terminal User Interface (TUI) for WhatsApp, optimized for performance and keyboard-centric navigation with Vim bindings.
+A high-fidelity, cross-platform Terminal User Interface (TUI) for WhatsApp, optimized for performance and keyboard-centric navigation with Vim bindings. 
+
+**v0.6.0 - Professional UI**
 
 **Architecture**: Bridge Mode - Communicates with WhatsApp Bridge via REST API (localhost:8080)
 
 ## ✨ Features
 
+- **Professional UI Design** (v0.6.0): Modern, clean interface with sophisticated color scheme
 - **Bridge Integration**: Communicates with WhatsApp Bridge REST API
 - **Real WhatsApp Data**: Loads 537+ real contacts from authenticated account
 - **QR Code Authentication**: Secure login via WhatsApp Bridge
@@ -17,6 +20,22 @@ A high-fidelity, cross-platform Terminal User Interface (TUI) for WhatsApp, opti
 - **Group Chats**: Support for group conversations
 - **Cross-Platform**: Linux, macOS, Windows (requires Go 1.21+)
 - **No CGO**: Pure Go implementation for easy compilation
+
+## 🎨 UI Improvements (v0.6.0)
+
+The latest version features a complete professional UI overhaul:
+
+- **Modern Color Scheme**: Sophisticated palette with WhatsApp green accents and professional neutrals
+- **Professional Status Bar**: Clean badge-based design with connection/auth status
+- **Enhanced Sidebar**: Modern separators, presence indicators, better contact display
+- **Message Bubbles**: Distinct styling for sent (light green) vs received (light gray) messages
+- **Professional Input**: Rounded border styling with consistent padding
+- **Modern Separators**: Box-drawing characters for polished appearance
+- **Visual Hierarchy**: Clear distinction between headers, content, and metadata
+- **Better Typography**: Strategic use of bold, italic, and color for emphasis
+
+See [UI_OVERHAUL.md](docs/UI_OVERHAUL.md) for detailed design changes.
+See [UI_USAGE_GUIDE.md](docs/UI_USAGE_GUIDE.md) for feature guide and shortcuts.
 
 ## 🏗️ Architecture: Bridge Mode
 

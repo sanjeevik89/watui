@@ -17,8 +17,8 @@ import (
 	"syscall"
 	"time"
 
-	_ "modernc.org/sqlite"
 	"github.com/mdp/qrterminal"
+	_ "modernc.org/sqlite"
 
 	"bytes"
 
@@ -54,7 +54,7 @@ func NewMessageStore() (*MessageStore, error) {
 	}
 
 	// Open SQLite database for messages
-	db, err := sql.Open("sqlite", "file:store/messages.db?_foreign_keys=on")
+	db, err := sql.Open("sqlite", "file:store/messages.db?_foreign_keys=on&_pragma=journal_mode(WAL)&_busy_timeout=10000&cache=shared")
 	if err != nil {
 		return nil, fmt.Errorf("failed to open message database: %v", err)
 	}
@@ -124,11 +124,12 @@ func (store *MessageStore) StoreMessage(id, chatJID, sender, content string, tim
 	return err
 }
 
-// Get messages from a chat
+// Get messages from a chat - limited to last 2 hours
 func (store *MessageStore) GetMessages(chatJID string, limit int) ([]Message, error) {
+	twoHoursAgo := time.Now().Add(-2 * time.Hour)
 	rows, err := store.db.Query(
-		"SELECT sender, content, timestamp, is_from_me, media_type, filename FROM messages WHERE chat_jid = ? ORDER BY timestamp DESC LIMIT ?",
-		chatJID, limit,
+		"SELECT sender, content, timestamp, is_from_me, media_type, filename FROM messages WHERE chat_jid = ? AND timestamp >= ? ORDER BY timestamp DESC LIMIT ?",
+		chatJID, twoHoursAgo, limit,
 	)
 	if err != nil {
 		return nil, err
@@ -152,7 +153,7 @@ func (store *MessageStore) GetMessages(chatJID string, limit int) ([]Message, er
 
 // Get all chats
 func (store *MessageStore) GetChats() (map[string]time.Time, error) {
-	rows, err := store.db.Query("SELECT jid, last_message_time FROM chats ORDER BY last_message_time DESC")
+	rows, err := store.db.Query("SELECT jid, last_message_time FROM chats ORDER BY last_message_time DESC LIMIT 20")
 	if err != nil {
 		return nil, err
 	}
@@ -842,9 +843,13 @@ func startRESTServer(client *whatsmeow.Client, messageStore *MessageStore, port 
 			return
 		}
 
-		// Convert map to slice and get additional info for each chat
-		chats := make([]ChatInfo, 0, len(chatsMap))
+		// Convert map to slice and get additional info for each chat (limited to 20)
+		chats := make([]ChatInfo, 0, 20)
+		chatCount := 0
 		for jid, lastMsgTime := range chatsMap {
+			if chatCount >= 20 {
+				break
+			}
 			// Get chat name from database
 			var chatName string
 			err := messageStore.db.QueryRow("SELECT name FROM chats WHERE jid = ?", jid).Scan(&chatName)
@@ -869,12 +874,13 @@ func startRESTServer(client *whatsmeow.Client, messageStore *MessageStore, port 
 				Unread:   unread,
 				Presence: presence,
 			})
+			chatCount++
 		}
 
 		// Set response headers
 		w.Header().Set("Content-Type", "application/json")
 
-		// Send response
+		w.WriteHeader(http.StatusOK)
 		json.NewEncoder(w).Encode(ChatsListResponse{
 			Success: true,
 			Message: fmt.Sprintf("Retrieved %d chats", len(chats)),
@@ -998,7 +1004,7 @@ func main() {
 		return
 	}
 
-	container, err := sqlstore.New(context.Background(), "sqlite", "file:data.db?_pragma=foreign_keys(1)", dbLog)
+	container, err := sqlstore.New(context.Background(), "sqlite", "file:data.db?_pragma=foreign_keys(1)&_pragma=journal_mode(WAL)&_busy_timeout=10000&cache=shared", dbLog)
 	if err != nil {
 		logger.Errorf("Failed to connect to database: %v", err)
 		return
@@ -1245,7 +1251,8 @@ func handleHistorySync(client *whatsmeow.Client, messageStore *MessageStore, his
 
 			messageStore.StoreChat(chatJID, name, timestamp)
 
-			// Store messages
+			// Store messages - limited to last 2 hours
+			twoHoursAgo := time.Now().Add(-2 * time.Hour)
 			for _, msg := range messages {
 				if msg == nil || msg.Message == nil {
 					continue
@@ -1307,6 +1314,12 @@ func handleHistorySync(client *whatsmeow.Client, messageStore *MessageStore, his
 				if ts := msg.Message.GetMessageTimestamp(); ts != 0 {
 					timestamp = time.Unix(int64(ts), 0)
 				} else {
+					continue
+				}
+
+				// Skip messages older than 2 hours
+				if timestamp.Before(twoHoursAgo) {
+					logger.Infof("Skipping old message from %s (older than 2 hours)", timestamp.Format("2006-01-02 15:04:05"))
 					continue
 				}
 

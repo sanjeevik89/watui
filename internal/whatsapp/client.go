@@ -49,7 +49,8 @@ func NewClient(dbPath string) (*Client, error) {
 
 	// Create SQLite store with context
 	// Enable PRAGMA foreign_keys for database consistency
-	dbURL := "file:" + dbPath + "?cache=shared&_pragma=foreign_keys(1)"
+	// Add WAL mode and busy timeout for concurrent access
+	dbURL := "file:" + dbPath + "?cache=shared&_pragma=foreign_keys(1)&_pragma=journal_mode(WAL)&_busy_timeout=10000&_pragma=synchronous(NORMAL)"
 	container, err := sqlstore.New(context.Background(), "sqlite", dbURL, storeLog)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create store: %w", err)
