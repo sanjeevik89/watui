@@ -505,6 +505,18 @@ func (m Model) chatName(jid string) string {
 	return FormatPeerLabel(jid)
 }
 
+// quoteAuthor is who wrote the message msg quotes: "You", the author's name as
+// the bridge resolved it, or "" when the bridge doesn't say (older bridges).
+func quoteAuthor(msg types.Message) string {
+	if msg.QuotedText == "" {
+		return ""
+	}
+	if msg.QuotedOwn {
+		return "You"
+	}
+	return snippet(SanitizeLine(msg.QuotedFrom), 32)
+}
+
 // replyTarget is the message the next send will quote, if one is picked.
 func (m Model) replyTarget() (types.Message, bool) {
 	msgs := m.messages[m.activeChat]
@@ -543,6 +555,9 @@ func (m Model) bodySegs(msg types.Message) []seg {
 	}
 	out := []seg{{strings.Join(parts, " "), st.text}}
 	if q := snippet(msg.QuotedText, 48); q != "" {
+		if who := quoteAuthor(msg); who != "" {
+			q = who + ": " + q
+		}
 		out = append(out, seg{" (re: " + q + ")", st.text})
 	}
 	if msg.MediaType != "" {
@@ -799,25 +814,43 @@ func (m Model) renderFooter(d layoutDims) string {
 		extra = "Saved: " + m.settingsPath
 	}
 	avail := d.width - cellWidth(left) - 1
+	keys := m.keyHints()
+	first := 0
+	if len(keys) > 0 {
+		first = cellWidth(hintText(keys[0])) + 3
+	}
+	// The clock's time keeps its room while one hint fits beside it
+	room := avail - clockHintCells(m.now, avail, first)
 	var parts []string
 	used := 0
-	for _, h := range m.keyHints() {
-		part := "[" + h.key + "]: " + h.label
+	for _, h := range keys {
+		part := hintText(h)
 		w := cellWidth(part) + 3
-		if used+w > avail {
+		if used+w > room {
 			break
 		}
 		parts, used = append(parts, part), used+w
 	}
-	if extra != "" && used+cellWidth(extra)+3 <= avail {
+	if extra != "" && used+cellWidth(extra)+3 <= room {
 		parts = append(parts, extra)
 	}
-	hints := st.footer.Render(" " + strings.Join(parts, " · "))
-	if left == "" {
-		return fit(hints, d.width)
+	line := " " + strings.Join(parts, " · ")
+	hints := st.footer.Render(line)
+	if room == avail {
+		if left == "" {
+			return fit(hints, d.width)
+		}
+		return joinLR(left, hints, d.width)
 	}
-	return joinLR(left, hints, d.width)
+	// The date only takes room the hints leave
+	clock := st.footer.Render(clockText(m.now, d.width-cellWidth(left)-cellWidth(line)-1))
+	if left == "" {
+		return joinLR(hints, clock, d.width)
+	}
+	return joinLR(left, hints+spaces(clockGap)+clock, d.width)
 }
+
+func hintText(h keyHint) string { return "[" + h.key + "]: " + h.label }
 
 // ---- browsing and writing ----
 

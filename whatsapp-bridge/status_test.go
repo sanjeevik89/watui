@@ -18,7 +18,7 @@ func TestTheStatusRowSaysWhosePostItIs(t *testing.T) {
 
 	s.StoreChat(status, "Status", now)
 	s.StoreMessage("S1", status, lidPriya.User, "", now, false, "video", "v.mp4", "", nil, nil, nil, 0)
-	s.SetMessageExtras("S1", status, "", lidPriya.String(), "Priya")
+	s.SetMessageExtras("S1", status, quoteInfo{}, lidPriya.String(), "Priya")
 	s.StoreChat(pnPriya.String(), "", now.Add(-time.Minute))
 	storeText(t, s, "D1", pnPriya.String(), "hi there", now.Add(-time.Minute), false)
 

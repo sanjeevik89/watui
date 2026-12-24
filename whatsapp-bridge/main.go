@@ -379,14 +379,14 @@ func sendWhatsAppMessage(client *whatsmeow.Client, messageStore *MessageStore, r
 	}
 
 	// Quote the replied-to message, if any
-	quotedText := ""
+	var quote quoteInfo
 	if replyToID != "" {
 		ci, q, err := replyContext(client, messageStore, recipientJID, replyToID)
 		if err != nil {
 			return false, fmt.Sprintf("Error building reply: %v", err)
 		}
 		attachContext(msg, ci)
-		quotedText = q
+		quote = quoteInfo{Text: q, ID: replyToID, SenderJID: ci.GetParticipant()}
 	}
 
 	// Send message
@@ -407,7 +407,7 @@ func sendWhatsAppMessage(client *whatsmeow.Client, messageStore *MessageStore, r
 			mediaType, filename, "", nil, nil, nil, 0); err != nil {
 			fmt.Printf("Failed to store sent message: %v\n", err)
 		} else {
-			messageStore.SetMessageExtras(resp.ID, chatJID, quotedText, client.Store.ID.ToNonAD().String(), "")
+			messageStore.SetMessageExtras(resp.ID, chatJID, quote, client.Store.ID.ToNonAD().String(), "")
 		}
 		// Replying from this client implies the chat has been read
 		messageStore.SetUnread(chatJID, 0)
@@ -526,7 +526,7 @@ func handleMessage(client *whatsmeow.Client, messageStore *MessageStore, msg *ev
 	if err != nil {
 		logger.Warnf("Failed to store message: %v", err)
 	} else {
-		messageStore.SetMessageExtras(msg.Info.ID, chatJID, extractQuotedText(msg.Message), msg.Info.Sender.ToNonAD().String(), pushName)
+		messageStore.SetMessageExtras(msg.Info.ID, chatJID, extractQuote(msg.Message), msg.Info.Sender.ToNonAD().String(), pushName)
 		messageStore.SetDirectPath(msg.Info.ID, chatJID, extractDirectPath(msg.Message))
 		if msg.Info.IsFromMe {
 			// Sending from another device means the chat has been read there
@@ -605,6 +605,11 @@ type MessageInfo struct {
 	// author's name, resolved like chat names (empty for your own messages)
 	SenderJID  string `json:"sender_jid,omitempty"`
 	SenderName string `json:"sender_name,omitempty"`
+	// Who wrote the quoted message: QuotedFromMe when you did, otherwise its
+	// author's JID and name, resolved like SenderName. All empty when unknown.
+	QuotedSenderJID  string `json:"quoted_sender_jid,omitempty"`
+	QuotedSenderName string `json:"quoted_sender_name,omitempty"`
+	QuotedFromMe     bool   `json:"quoted_from_me,omitempty"`
 }
 
 // MessagesListResponse represents the response for the messages list API
@@ -1185,7 +1190,7 @@ func handleHistorySync(client *whatsmeow.Client, messageStore *MessageStore, his
 					if !isFromMe {
 						pushName = cleanName(msg.Message.GetPushName())
 					}
-					messageStore.SetMessageExtras(msgID, chatJID, extractQuotedText(msg.Message.Message), senderJID, pushName)
+					messageStore.SetMessageExtras(msgID, chatJID, extractQuote(msg.Message.Message), senderJID, pushName)
 					messageStore.SetDirectPath(msgID, chatJID, extractDirectPath(msg.Message.Message))
 					// Log successful message storage
 					if mediaType != "" {

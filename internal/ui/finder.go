@@ -73,7 +73,7 @@ func buildFinderItems(contacts []types.Contact, activeChat string, messages []ty
 			msgID:   msg.ID,
 			label:   who + ": " + body,
 			detail:  msg.Timestamp.Format("Jan 2 15:04"),
-			search:  strings.ToLower(who + " " + body + " " + msg.QuotedText),
+			search:  strings.ToLower(who + " " + body + " " + quoteAuthor(msg) + " " + msg.QuotedText),
 		})
 	}
 	return items

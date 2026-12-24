@@ -33,7 +33,8 @@ func fakeBridge(t *testing.T) (*BridgeClient, map[string]interface{}) {
 			"messages": []map[string]interface{}{
 				{"id": "m1", "from": "1", "text": "", "timestamp": 1700000000, "media_type": "image", "filename": "a.jpg",
 					"sender_jid": "208@lid", "sender_name": "Ann Lee"},
-				{"id": "m2", "from": "me", "text": "yes", "timestamp": 1700000060, "is_from_me": true, "quoted_text": "hi"},
+				{"id": "m2", "from": "me", "text": "yes", "timestamp": 1700000060, "is_from_me": true, "quoted_text": "hi",
+					"quoted_sender_jid": "208@lid", "quoted_sender_name": "Ann Lee"},
 			},
 		})
 	})
@@ -44,7 +45,7 @@ func fakeBridge(t *testing.T) (*BridgeClient, map[string]interface{}) {
 			"cursor":  42,
 			"messages": []map[string]interface{}{
 				{"id": "u1", "chat_jid": "1@s.whatsapp.net", "chat_name": "Ann", "from": "1", "text": "new!", "timestamp": 1700000100,
-					"sender_name": "Ann Lee"},
+					"sender_name": "Ann Lee", "quoted_text": "yes", "quoted_from_me": true},
 			},
 		})
 	})
@@ -93,6 +94,9 @@ func TestGetMessagesMapsMediaAndQuotes(t *testing.T) {
 	assert.Equal(t, "hi", msgs[1].QuotedText)
 	assert.Equal(t, "Ann Lee", msgs[0].SenderName)
 	assert.Equal(t, "", msgs[1].SenderName, "sender_name is optional")
+	assert.Equal(t, "Ann Lee", msgs[1].QuotedFrom, "the quoted message's author")
+	assert.False(t, msgs[1].QuotedOwn)
+	assert.Equal(t, "", msgs[0].QuotedFrom, "quote fields are optional")
 }
 
 func TestGetUpdates(t *testing.T) {
@@ -105,6 +109,8 @@ func TestGetUpdates(t *testing.T) {
 	assert.Equal(t, "Ann", msgs[0].ChatName)
 	assert.Equal(t, "1@s.whatsapp.net", msgs[0].ChatJID)
 	assert.Equal(t, "Ann Lee", msgs[0].SenderName)
+	assert.Equal(t, "yes", msgs[0].QuotedText)
+	assert.True(t, msgs[0].QuotedOwn, "a reply to your own message")
 }
 
 func TestGetUpdatesReportsMissingEndpoint(t *testing.T) {

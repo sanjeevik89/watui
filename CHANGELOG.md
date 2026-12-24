@@ -38,6 +38,29 @@ All notable changes to this project will be documented in this file.
 - API: `/api/chats` adds optional `muted` and `muted_until` (Unix seconds, -1 for always);
   `/api/updates` messages add optional `chat_muted`. The mock bridge mutes two of its groups.
 
+### Added - live date and time in the footer
+
+- The footer's key bar ends with the local date and time at the bottom right, `Fri 25 Dec 14:05`. It
+  moves on at the start of each minute, also on the sign-in screen, and is right again as soon as
+  anything happens after the computer wakes from sleep.
+- On a narrow terminal the date makes room for the key hints first; the time stays as long as one hint
+  fits beside it, so `[?]: Help` still shows on an 80-column chat list. The last column stays empty and
+  the footer never needs cutting.
+
+### Added - quotes name who wrote the quoted message
+
+- A reply shows whose message it quotes: `(re: Marcus Chen: Can we move…)`, or `(re: You: …)` for your
+  own. Before, only the text was shown, so in a group you couldn't tell whose message was quoted.
+- The bridge stores the quoted message's ID and author for live, history-sync and sent messages, and
+  names the author like a sender: address book, then push name, under both the LID and the phone
+  number. Someone with no name shows as their number, never as LID digits. When a reply doesn't say
+  who wrote the quote, the quoted message is looked up in the same chat.
+- Search matches the quoted author too, and a reply you send keeps the author of the message you picked.
+- API: `/api/messages` and `/api/updates` messages add optional `quoted_sender_jid`, `quoted_sender_name`
+  and `quoted_from_me`. The bridge adds `quoted_id` and `quoted_sender_jid` columns to
+  `store/messages.db` when it starts; quotes stored before keep showing without an author. The mock
+  bridge's quotes have authors.
+
 ### Changed - status updates and channels get their own view
 
 - Status updates (`status@broadcast`) and channels (WhatsApp's newsletters, `…@newsletter` chats)

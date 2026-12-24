@@ -29,6 +29,8 @@ func (store *MessageStore) migrate() error {
 		"ALTER TABLE messages ADD COLUMN sender_jid TEXT",
 		"ALTER TABLE messages ADD COLUMN sender_name TEXT",
 		"ALTER TABLE messages ADD COLUMN direct_path TEXT",
+		"ALTER TABLE messages ADD COLUMN quoted_id TEXT",
+		"ALTER TABLE messages ADD COLUMN quoted_sender_jid TEXT",
 	}
 	for _, stmt := range alters {
 		if _, err := store.db.Exec(stmt); err != nil && !strings.Contains(err.Error(), "duplicate column") {
@@ -53,14 +55,15 @@ func (store *MessageStore) SetUnread(chatJID string, n int) error {
 	return err
 }
 
-// SetMessageExtras records the quoted-message snippet, the full sender JID and the
-// push name the message carried. An empty push name keeps a known one.
-func (store *MessageStore) SetMessageExtras(id, chatJID, quotedText, senderJID, pushName string) error {
+// SetMessageExtras records the quote (snippet, quoted ID and author), the full
+// sender JID and the push name the message carried. An empty push name keeps a
+// known one.
+func (store *MessageStore) SetMessageExtras(id, chatJID string, quote quoteInfo, senderJID, pushName string) error {
 	_, err := store.db.Exec(
-		`UPDATE messages SET quoted_text = ?, sender_jid = ?,
+		`UPDATE messages SET quoted_text = ?, quoted_id = ?, quoted_sender_jid = ?, sender_jid = ?,
 			sender_name = CASE WHEN ? <> '' THEN ? ELSE sender_name END
 		WHERE id = ? AND chat_jid = ?`,
-		quotedText, senderJID, pushName, pushName, id, chatJID,
+		quote.Text, quote.ID, quote.SenderJID, senderJID, pushName, pushName, id, chatJID,
 	)
 	return err
 }
@@ -149,12 +152,12 @@ func (store *MessageStore) lastStatusAuthor(ctx context.Context) string {
 func (store *MessageStore) ListMessages(chatJID string, limit int) ([]MessageInfo, error) {
 	twoHoursAgo := time.Now().Add(-2 * time.Hour)
 	rows, err := store.db.Query(`
-		SELECT COALESCE(id, ''), COALESCE(sender, ''), COALESCE(content, ''), timestamp, is_from_me,
-			COALESCE(media_type, ''), COALESCE(filename, ''), COALESCE(quoted_text, ''),
-			COALESCE(sender_jid, ''), COALESCE(sender_name, '')
-		FROM messages
-		WHERE chat_jid = ? AND timestamp >= ?
-		ORDER BY timestamp DESC LIMIT ?`, chatJID, twoHoursAgo, limit)
+		SELECT COALESCE(m.id, ''), COALESCE(m.sender, ''), COALESCE(m.content, ''), m.timestamp, m.is_from_me,
+			COALESCE(m.media_type, ''), COALESCE(m.filename, ''), COALESCE(m.quoted_text, ''),
+			COALESCE(m.sender_jid, ''), COALESCE(m.sender_name, ''), `+quoteColumns+`
+		FROM messages m `+quoteJoin+`
+		WHERE m.chat_jid = ? AND m.timestamp >= ?
+		ORDER BY m.timestamp DESC LIMIT ?`, chatJID, twoHoursAgo, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -166,12 +169,15 @@ func (store *MessageStore) ListMessages(chatJID string, limit int) ([]MessageInf
 		var m MessageInfo
 		var ts time.Time
 		var pushName string
-		if err := rows.Scan(&m.ID, &m.From, &m.Text, &ts, &m.IsFromMe, &m.MediaType, &m.Filename, &m.QuotedText,
-			&m.SenderJID, &pushName); err != nil {
+		var q storedQuote
+		dest := append([]any{&m.ID, &m.From, &m.Text, &ts, &m.IsFromMe, &m.MediaType, &m.Filename, &m.QuotedText,
+			&m.SenderJID, &pushName}, q.scanDest()...)
+		if err := rows.Scan(dest...); err != nil {
 			return nil, err
 		}
 		m.Timestamp = ts.Unix()
 		store.nameSender(ctx, &m, pushName)
+		store.nameQuote(ctx, &m, q)
 		newestFirst = append(newestFirst, m)
 	}
 	if err := rows.Err(); err != nil {
@@ -217,8 +223,8 @@ func (store *MessageStore) ListUpdates(after int64, limit int) (int64, []UpdateI
 		SELECT m.rowid, COALESCE(m.id, ''), m.chat_jid, COALESCE(c.name, ''), COALESCE(m.sender, ''),
 			COALESCE(m.content, ''), m.timestamp, m.is_from_me, COALESCE(m.media_type, ''),
 			COALESCE(m.filename, ''), COALESCE(m.quoted_text, ''),
-			COALESCE(m.sender_jid, ''), COALESCE(m.sender_name, '')
-		FROM messages m LEFT JOIN chats c ON c.jid = m.chat_jid
+			COALESCE(m.sender_jid, ''), COALESCE(m.sender_name, ''), `+quoteColumns+`
+		FROM messages m LEFT JOIN chats c ON c.jid = m.chat_jid `+quoteJoin+`
 		WHERE m.rowid > ?
 		ORDER BY m.rowid ASC LIMIT ?`, after, limit)
 	if err != nil {
@@ -234,14 +240,17 @@ func (store *MessageStore) ListUpdates(after int64, limit int) (int64, []UpdateI
 		var rowid int64
 		var ts time.Time
 		var pushName string
-		if err := rows.Scan(&rowid, &u.ID, &u.ChatJID, &u.ChatName, &u.From, &u.Text, &ts,
-			&u.IsFromMe, &u.MediaType, &u.Filename, &u.QuotedText, &u.SenderJID, &pushName); err != nil {
+		var q storedQuote
+		dest := append([]any{&rowid, &u.ID, &u.ChatJID, &u.ChatName, &u.From, &u.Text, &ts,
+			&u.IsFromMe, &u.MediaType, &u.Filename, &u.QuotedText, &u.SenderJID, &pushName}, q.scanDest()...)
+		if err := rows.Scan(dest...); err != nil {
 			return after, nil, err
 		}
 		u.Timestamp = ts.Unix()
 		u.ChatName = store.names.ChatName(ctx, u.ChatJID, u.ChatName)
 		u.ChatMuted = !mutes.until(ctx, u.ChatJID).IsZero()
 		store.nameSender(ctx, &u.MessageInfo, pushName)
+		store.nameQuote(ctx, &u.MessageInfo, q)
 		if rowid > cursor {
 			cursor = rowid
 		}
@@ -256,39 +265,6 @@ func (store *MessageStore) nameSender(ctx context.Context, m *MessageInfo, pushN
 		return
 	}
 	m.SenderName = store.names.SenderName(ctx, m.SenderJID, m.From, pushName)
-}
-
-// extractQuotedText returns a short snippet of the message this message replies to, if any.
-func extractQuotedText(msg *waProto.Message) string {
-	if msg == nil {
-		return ""
-	}
-	var ci *waProto.ContextInfo
-	switch {
-	case msg.GetExtendedTextMessage() != nil:
-		ci = msg.GetExtendedTextMessage().GetContextInfo()
-	case msg.GetImageMessage() != nil:
-		ci = msg.GetImageMessage().GetContextInfo()
-	case msg.GetVideoMessage() != nil:
-		ci = msg.GetVideoMessage().GetContextInfo()
-	case msg.GetAudioMessage() != nil:
-		ci = msg.GetAudioMessage().GetContextInfo()
-	case msg.GetDocumentMessage() != nil:
-		ci = msg.GetDocumentMessage().GetContextInfo()
-	case msg.GetStickerMessage() != nil:
-		ci = msg.GetStickerMessage().GetContextInfo()
-	}
-	if ci == nil || ci.GetQuotedMessage() == nil {
-		return ""
-	}
-	q := ci.GetQuotedMessage()
-	if text := extractTextContent(q); text != "" {
-		return snippet(text, 80)
-	}
-	if mediaType, _, _, _, _, _, _ := extractMediaInfo(q); mediaType != "" {
-		return "[" + mediaType + "]"
-	}
-	return "[message]"
 }
 
 // snippet collapses whitespace and truncates s to at most n runes.

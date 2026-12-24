@@ -168,6 +168,11 @@ type Model struct {
 	qrCode   string // Current QR code to display
 	flash    string // one-line feedback (download saved, errors); cleared on the next key
 
+	// Footer clock: now is the time it shows, refreshed on every update and at
+	// the start of each minute; nowFn replaces time.Now in tests
+	now   time.Time
+	nowFn func() time.Time
+
 	// Chat list view: filter (1-4), unread-only (u), sort (o)
 	listOpts ChatListOptions
 
@@ -279,6 +284,7 @@ func NewModelWithConfig(cfg *config.Config) (Model, error) {
 		bridgeURL:     cfg.BridgeURL,
 		followBottom:  true,
 		updateCursor:  -1,
+		now:           time.Now(),
 		sidebar: sidebarModel{
 			contacts:    []types.Contact{},
 			selectedIdx: 0,
@@ -410,6 +416,8 @@ func (m Model) Init() tea.Cmd {
 		}),
 		// Start WhatsApp authentication
 		m.startAuthCmd(),
+		// Move the footer clock on at the start of each minute
+		clockCmd(m.timeNow()),
 	}
 	if m.live {
 		cmds = append(cmds, m.pollUpdatesCmd(-1, 100*time.Millisecond))
@@ -569,6 +577,9 @@ func notifyCmd(msgs []types.Message) tea.Cmd {
 // ---- update ----
 
 func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	// Every update reads the clock, so it is right again as soon as anything
+	// happens (a key, a message) after the computer wakes from sleep
+	m.now = m.timeNow()
 	next, cmd := m.update(msg)
 	if next.mode != "login" {
 		next.refreshChat()
@@ -652,6 +663,9 @@ func (m Model) update(msg tea.Msg) (Model, tea.Cmd) {
 		return m, tea.Tick(100*time.Millisecond, func(t time.Time) tea.Msg {
 			return m.pollForAuthEvent(start)()
 		})
+
+	case clockMsg:
+		return m, clockCmd(m.now)
 
 	case tickMsg:
 		if !m.authenticated && time.Now().Unix()%10 < 3 {
@@ -1242,9 +1256,13 @@ func (m *Model) sendMessage(text string) tea.Cmd {
 	}
 
 	replyToID := m.replyToID
-	quoted := ""
+	quoted, quotedFrom, quotedOwn := "", "", false
 	if idx := indexOfMessage(m.messages[m.activeChat], replyToID); idx >= 0 {
-		quoted = MessageBody(m.messages[m.activeChat][idx])
+		picked := m.messages[m.activeChat][idx]
+		quoted, quotedOwn = MessageBody(picked), picked.IsOwn
+		if !picked.IsOwn {
+			quotedFrom = m.senderLabel(picked)
+		}
 	}
 
 	// Create optimistic local message (not yet delivered)
@@ -1259,6 +1277,8 @@ func (m *Model) sendMessage(text string) tea.Cmd {
 		IsOwn:      true,
 		ChatJID:    m.activeChat,
 		QuotedText: quoted,
+		QuotedFrom: quotedFrom,
+		QuotedOwn:  quotedOwn,
 	}
 
 	m.messages[m.activeChat] = append(m.messages[m.activeChat], msg)
