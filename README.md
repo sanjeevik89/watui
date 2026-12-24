@@ -32,7 +32,7 @@ A high-fidelity, cross-platform Terminal User Interface (TUI) for WhatsApp, opti
 - **Message History**: Load and display real conversation history
 - **Contact Management**: Browse paginated contact list
 - **Group Chats**: Support for group conversations
-- **Cross-Platform**: Linux, macOS, Windows (requires Go 1.21+)
+- **Cross-Platform**: Linux, macOS, Windows (requires Go 1.26+)
 - **No CGO**: Pure Go implementation for easy compilation
 
 ## 🎨 UI Improvements (v0.6.0)
@@ -94,7 +94,7 @@ fields and endpoints. The bridge migrates its existing `store/messages.db` autom
 
 ### Prerequisites
 
-- Go 1.21 or later
+- Go 1.26 or later
 - WhatsApp Bridge running on localhost:8080 (or configured URL)
 - Terminal with 256-color support (recommended)
 

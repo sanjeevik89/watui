@@ -23,6 +23,12 @@ All notable changes to this project will be documented in this file.
   them as artifacts, and a Release workflow that attaches them (with SHA256 checksums) to the GitHub release
   for any `v*` tag
 
+### Changed
+
+- Dependencies updated to latest: whatsmeow (2026-12-22), modernc sqlite v1.64.0, bubbles v1.0.1,
+  bubbletea v1.3.11, lipgloss v1.1.1, golang.org/x/*, protobuf v1.36.12
+- Go 1.26 or later is now required for the TUI and the bridge (the updated whatsmeow needs it)
+
 ### Fixed
 
 - `cmd/watui/main.go` was missing from the repository: the `.gitignore` pattern `watui` matched the directory
@@ -33,6 +39,8 @@ All notable changes to this project will be documented in this file.
 - `/api/chats` returned chats in random order, capped at 20, with JSON field names the client did not read
 - Messages sent from WaTUI disappeared from history (the bridge now stores them)
 - Offline sample data no longer pretends to be an authenticated session
+- A working bridge session could drop back to the login screen with "WhatsApp connection timeout":
+  the auth start time was lost after the first poll, so every later poll looked timed out
 
 ## [0.6.0] - 2026-01-25
 

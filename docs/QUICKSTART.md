@@ -230,7 +230,7 @@ make help
 - ✅ Linux (AMD64, ARM64)
 - ✅ macOS (Intel, Apple Silicon)
 - ✅ Windows (AMD64)
-- ✅ Any platform with Go 1.21+
+- ✅ Any platform with Go 1.26+
 
 ## 📖 Learning Path
 

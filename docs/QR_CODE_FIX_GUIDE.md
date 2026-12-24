@@ -165,7 +165,7 @@ rm -rf ~/.watui/watui.db*
 If QR code still doesn't display after trying the above:
 
 1. Check you're in a supported terminal
-2. Ensure Go 1.21+ is installed: `go version`
+2. Ensure Go 1.26+ is installed: `go version`
 3. Try the isolated test: `go run ./cmd/test-qr-flow`
 4. Check for any error messages in the terminal output
 
