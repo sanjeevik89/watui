@@ -546,13 +546,16 @@ func notifyCmd(msgs []types.Message) tea.Cmd {
 			if i == maxDesktopToasts {
 				break
 			}
-			title := msg.ChatName
+			title := SanitizeLine(msg.ChatName)
 			if title == "" || title == msg.ChatJID {
 				title = FormatPeerLabel(msg.ChatJID)
 			}
 			subtitle := ""
 			if strings.HasSuffix(msg.ChatJID, "@g.us") {
-				subtitle = FormatPeerLabel(msg.From)
+				subtitle = SanitizeLine(msg.SenderName)
+				if subtitle == "" {
+					subtitle = FormatPeerLabel(msg.From)
+				}
 			}
 			notifyDesktop(title, subtitle, SanitizeLine(MessageBody(msg)))
 		}

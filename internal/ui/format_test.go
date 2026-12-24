@@ -12,7 +12,7 @@ func TestFormatPeerLabel(t *testing.T) {
 	assert.Equal(t, "+263771234567", FormatPeerLabel("263771234567@s.whatsapp.net"))
 	assert.Equal(t, "+263771234567", FormatPeerLabel("263771234567"))
 	assert.Equal(t, "123-456@g.us", FormatPeerLabel("123-456@g.us"))
-	assert.Equal(t, "abc", FormatPeerLabel("abc@lid"))
+	assert.Equal(t, "", FormatPeerLabel("abc@lid"), "a LID is an opaque ID, not a name or number")
 	assert.Equal(t, "Alice", FormatPeerLabel("Alice"))
 	assert.Equal(t, "", FormatPeerLabel(""))
 }

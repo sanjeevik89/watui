@@ -21,7 +21,7 @@ func fakeBridge(t *testing.T) (*BridgeClient, map[string]interface{}) {
 		json.NewEncoder(w).Encode(map[string]interface{}{
 			"success": true,
 			"chats": []map[string]interface{}{
-				{"jid": "1@s.whatsapp.net", "name": "Ann", "last_message": "hi", "unread_count": 2, "last_message_time": 1700000000},
+				{"jid": "1@s.whatsapp.net", "name": "Ann", "last_message": "hi", "unread_count": 2, "last_message_time": 1700000000, "phone": "+1"},
 				{"jid": "g@g.us", "name": "Team", "is_group": true},
 			},
 		})
@@ -31,7 +31,8 @@ func fakeBridge(t *testing.T) (*BridgeClient, map[string]interface{}) {
 		json.NewEncoder(w).Encode(map[string]interface{}{
 			"success": true,
 			"messages": []map[string]interface{}{
-				{"id": "m1", "from": "1", "text": "", "timestamp": 1700000000, "media_type": "image", "filename": "a.jpg"},
+				{"id": "m1", "from": "1", "text": "", "timestamp": 1700000000, "media_type": "image", "filename": "a.jpg",
+					"sender_jid": "208@lid", "sender_name": "Ann Lee"},
 				{"id": "m2", "from": "me", "text": "yes", "timestamp": 1700000060, "is_from_me": true, "quoted_text": "hi"},
 			},
 		})
@@ -42,7 +43,8 @@ func fakeBridge(t *testing.T) (*BridgeClient, map[string]interface{}) {
 			"success": true,
 			"cursor":  42,
 			"messages": []map[string]interface{}{
-				{"id": "u1", "chat_jid": "1@s.whatsapp.net", "chat_name": "Ann", "from": "1", "text": "new!", "timestamp": 1700000100},
+				{"id": "u1", "chat_jid": "1@s.whatsapp.net", "chat_name": "Ann", "from": "1", "text": "new!", "timestamp": 1700000100,
+					"sender_name": "Ann Lee"},
 			},
 		})
 	})
@@ -74,6 +76,8 @@ func TestGetContactsDecodesUnreadPreviewAndTime(t *testing.T) {
 	assert.Equal(t, time.Unix(1700000000, 0), contacts[0].LastMessageTime)
 	assert.True(t, contacts[1].IsGroup)
 	assert.True(t, contacts[1].LastMessageTime.IsZero())
+	assert.Equal(t, "+1", contacts[0].Phone)
+	assert.Equal(t, "", contacts[1].Phone, "phone is optional")
 }
 
 func TestGetMessagesMapsMediaAndQuotes(t *testing.T) {
@@ -87,6 +91,8 @@ func TestGetMessagesMapsMediaAndQuotes(t *testing.T) {
 	assert.Equal(t, "12+34@s.whatsapp.net", msgs[0].ChatJID)
 	assert.True(t, msgs[1].IsOwn)
 	assert.Equal(t, "hi", msgs[1].QuotedText)
+	assert.Equal(t, "Ann Lee", msgs[0].SenderName)
+	assert.Equal(t, "", msgs[1].SenderName, "sender_name is optional")
 }
 
 func TestGetUpdates(t *testing.T) {
@@ -98,6 +104,7 @@ func TestGetUpdates(t *testing.T) {
 	require.Len(t, msgs, 1)
 	assert.Equal(t, "Ann", msgs[0].ChatName)
 	assert.Equal(t, "1@s.whatsapp.net", msgs[0].ChatJID)
+	assert.Equal(t, "Ann Lee", msgs[0].SenderName)
 }
 
 func TestGetUpdatesReportsMissingEndpoint(t *testing.T) {

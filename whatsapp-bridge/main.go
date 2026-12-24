@@ -12,8 +12,8 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
-	"reflect"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -23,7 +23,9 @@ import (
 	"bytes"
 
 	"go.mau.fi/whatsmeow"
+	"go.mau.fi/whatsmeow/appstate"
 	waProto "go.mau.fi/whatsmeow/binary/proto"
+	"go.mau.fi/whatsmeow/store"
 	"go.mau.fi/whatsmeow/store/sqlstore"
 	"go.mau.fi/whatsmeow/types"
 	"go.mau.fi/whatsmeow/types/events"
@@ -43,7 +45,8 @@ type Message struct {
 
 // Database handler for storing message history
 type MessageStore struct {
-	db *sql.DB
+	db    *sql.DB
+	names *NameResolver // resolves chat and sender names when they are read; may be nil
 }
 
 // Initialize message store
@@ -404,7 +407,7 @@ func sendWhatsAppMessage(client *whatsmeow.Client, messageStore *MessageStore, r
 			mediaType, filename, "", nil, nil, nil, 0); err != nil {
 			fmt.Printf("Failed to store sent message: %v\n", err)
 		} else {
-			messageStore.SetMessageExtras(resp.ID, chatJID, quotedText, client.Store.ID.ToNonAD().String())
+			messageStore.SetMessageExtras(resp.ID, chatJID, quotedText, client.Store.ID.ToNonAD().String(), "")
 		}
 		// Replying from this client implies the chat has been read
 		messageStore.SetUnread(chatJID, 0)
@@ -453,11 +456,24 @@ func extractMediaInfo(msg *waProto.Message) (mediaType string, filename string, 
 // Handle regular incoming messages with media support
 func handleMessage(client *whatsmeow.Client, messageStore *MessageStore, msg *events.Message, logger waLog.Logger) {
 	// Save message to database
+	ctx := context.Background()
 	chatJID := msg.Info.Chat.String()
 	sender := msg.Info.Sender.User
 
-	// Get appropriate chat name (pass nil for conversation since we don't have one for regular messages)
-	name := GetChatName(client, messageStore, msg.Info.Chat, chatJID, nil, sender, logger)
+	// The sender's push name. whatsmeow stores it asynchronously, so keep it with
+	// the message; in a direct chat it also names the chat until contacts arrive.
+	pushName := ""
+	if !msg.Info.IsFromMe {
+		pushName = cleanName(msg.Info.PushName)
+	}
+	var name string
+	if msg.Info.IsGroup {
+		name = groupSubject(ctx, client, messageStore, msg.Info.Chat, "")
+	} else if msg.Info.IsFromMe {
+		name = messageStore.names.KnownChatName(ctx, msg.Info.Chat)
+	} else {
+		name = messageStore.names.KnownChatName(ctx, msg.Info.Chat, pushName)
+	}
 
 	// Update chat in database with the message timestamp (keeps last message time updated)
 	err := messageStore.StoreChat(chatJID, name, msg.Info.Timestamp)
@@ -502,7 +518,7 @@ func handleMessage(client *whatsmeow.Client, messageStore *MessageStore, msg *ev
 	if err != nil {
 		logger.Warnf("Failed to store message: %v", err)
 	} else {
-		messageStore.SetMessageExtras(msg.Info.ID, chatJID, extractQuotedText(msg.Message), msg.Info.Sender.ToNonAD().String())
+		messageStore.SetMessageExtras(msg.Info.ID, chatJID, extractQuotedText(msg.Message), msg.Info.Sender.ToNonAD().String(), pushName)
 		if msg.Info.IsFromMe {
 			// Sending from another device means the chat has been read there
 			messageStore.SetUnread(chatJID, 0)
@@ -550,6 +566,8 @@ type ChatInfo struct {
 	LastMessageTime int64  `json:"last_message_time"`
 	Unread          int    `json:"unread_count"`
 	Presence        bool   `json:"presence"`
+	// Phone is the +E.164 number of a direct chat when known (also for @lid chats)
+	Phone string `json:"phone,omitempty"`
 }
 
 // ChatsListResponse represents the response for the chats list API
@@ -569,6 +587,10 @@ type MessageInfo struct {
 	MediaType  string `json:"media_type,omitempty"`
 	Filename   string `json:"filename,omitempty"`
 	QuotedText string `json:"quoted_text,omitempty"`
+	// SenderJID is the author's full JID (phone number or @lid); SenderName is the
+	// author's name, resolved like chat names (empty for your own messages)
+	SenderJID  string `json:"sender_jid,omitempty"`
+	SenderName string `json:"sender_name,omitempty"`
 }
 
 // MessagesListResponse represents the response for the messages list API
@@ -1062,6 +1084,12 @@ func main() {
 	}
 	defer messageStore.Close()
 
+	// Names are resolved from whatsmeow's contact store when chats are read, and the
+	// stored ones refreshed shortly after contacts or push names change
+	messageStore.names = newNameResolver(deviceContacts{device: func() *store.Device { return client.Store }})
+	nameRefresh := &debouncer{delay: 3 * time.Second, fn: func() { refreshNames(messageStore, logger) }}
+	var contactResync sync.Once
+
 	// Login outcomes, recorded for the startup code and the reconnect watcher
 	connectedEvt := make(chan struct{}, 1)
 	outdatedEvt := make(chan struct{}, 1)
@@ -1074,8 +1102,29 @@ func main() {
 			handleMessage(client, messageStore, v, logger)
 
 		case *events.HistorySync:
-			// Process history sync events
+			// Process history sync events. Push names and LID mappings in it are
+			// stored by whatsmeow in the background, so refresh names afterwards.
 			handleHistorySync(client, messageStore, v, logger)
+			nameRefresh.Trigger()
+
+		case *events.Contact, *events.PushName, *events.BusinessName:
+			nameRefresh.Trigger()
+
+		case *events.AppStateSyncComplete:
+			// The first full sync of the address book raises no per-contact events
+			if v.Name == appstate.WAPatchCriticalUnblockLow {
+				nameRefresh.Trigger()
+			}
+
+		case *events.GroupInfo:
+			if v.Name != nil {
+				messageStore.names.SetGroupName(v.JID, v.Name.Name)
+				messageStore.SetChatName(v.JID.String(), cleanName(v.Name.Name))
+			}
+
+		case *events.JoinedGroup:
+			messageStore.names.SetGroupName(v.JID, v.Name)
+			messageStore.SetChatName(v.JID.String(), cleanName(v.Name))
 
 		case *events.Receipt:
 			// The chat was read on another of our devices: clear its unread counter
@@ -1086,6 +1135,7 @@ func main() {
 		case *events.Connected:
 			logger.Infof("Connected to WhatsApp")
 			notifyOnce(connectedEvt)
+			go syncNamesAfterConnect(client, messageStore, &contactResync, logger)
 
 		case *events.ClientOutdated:
 			notifyOnce(outdatedEvt)
@@ -1186,89 +1236,6 @@ func main() {
 	client.Disconnect()
 }
 
-// GetChatName determines the appropriate name for a chat based on JID and other info
-func GetChatName(client *whatsmeow.Client, messageStore *MessageStore, jid types.JID, chatJID string, conversation interface{}, sender string, logger waLog.Logger) string {
-	// First, check if chat already exists in database with a name
-	var existingName string
-	err := messageStore.db.QueryRow("SELECT name FROM chats WHERE jid = ?", chatJID).Scan(&existingName)
-	if err == nil && existingName != "" {
-		// Chat exists with a name, use that
-		logger.Infof("Using existing chat name for %s: %s", chatJID, existingName)
-		return existingName
-	}
-
-	// Need to determine chat name
-	var name string
-
-	if jid.Server == "g.us" {
-		// This is a group chat
-		logger.Infof("Getting name for group: %s", chatJID)
-
-		// Use conversation data if provided (from history sync)
-		if conversation != nil {
-			// Extract name from conversation if available
-			// This uses type assertions to handle different possible types
-			var displayName, convName *string
-			// Try to extract the fields we care about regardless of the exact type
-			v := reflect.ValueOf(conversation)
-			if v.Kind() == reflect.Ptr && !v.IsNil() {
-				v = v.Elem()
-
-				// Try to find DisplayName field
-				if displayNameField := v.FieldByName("DisplayName"); displayNameField.IsValid() && displayNameField.Kind() == reflect.Ptr && !displayNameField.IsNil() {
-					dn := displayNameField.Elem().String()
-					displayName = &dn
-				}
-
-				// Try to find Name field
-				if nameField := v.FieldByName("Name"); nameField.IsValid() && nameField.Kind() == reflect.Ptr && !nameField.IsNil() {
-					n := nameField.Elem().String()
-					convName = &n
-				}
-			}
-
-			// Use the name we found
-			if displayName != nil && *displayName != "" {
-				name = *displayName
-			} else if convName != nil && *convName != "" {
-				name = *convName
-			}
-		}
-
-		// If we didn't get a name, try group info
-		if name == "" {
-			groupInfo, err := client.GetGroupInfo(context.Background(), jid)
-			if err == nil && groupInfo.Name != "" {
-				name = groupInfo.Name
-			} else {
-				// Fallback name for groups
-				name = fmt.Sprintf("Group %s", jid.User)
-			}
-		}
-
-		logger.Infof("Using group name: %s", name)
-	} else {
-		// This is an individual contact
-		logger.Infof("Getting name for contact: %s", chatJID)
-
-		// Just use contact info (full name)
-		contact, err := client.Store.Contacts.GetContact(context.Background(), jid)
-		if err == nil && contact.FullName != "" {
-			name = contact.FullName
-		} else if sender != "" {
-			// Fallback to sender
-			name = sender
-		} else {
-			// Last fallback to JID
-			name = jid.User
-		}
-
-		logger.Infof("Using contact name: %s", name)
-	}
-
-	return name
-}
-
 // Handle history sync events
 func handleHistorySync(client *whatsmeow.Client, messageStore *MessageStore, historySync *events.HistorySync, logger waLog.Logger) {
 	fmt.Printf("Received history sync event with %d conversations\n", len(historySync.Data.Conversations))
@@ -1289,8 +1256,15 @@ func handleHistorySync(client *whatsmeow.Client, messageStore *MessageStore, his
 			continue
 		}
 
-		// Get appropriate chat name by passing the history sync conversation directly
-		name := GetChatName(client, messageStore, jid, chatJID, conversation, "", logger)
+		// The conversation's own name is a subject for groups and, sometimes, the
+		// contact's name for direct chats; the contact store is checked first
+		var name string
+		if jid.Server == types.GroupServer {
+			name = groupSubject(context.Background(), client, messageStore, jid, conversation.GetName())
+		} else {
+			name = messageStore.names.KnownChatName(context.Background(), jid,
+				conversation.GetName(), conversation.GetDisplayName())
+		}
 
 		// Process messages
 		messages := conversation.Messages
@@ -1410,7 +1384,11 @@ func handleHistorySync(client *whatsmeow.Client, messageStore *MessageStore, his
 					} else if isFromMe && client.Store.ID != nil {
 						senderJID = client.Store.ID.ToNonAD().String()
 					}
-					messageStore.SetMessageExtras(msgID, chatJID, extractQuotedText(msg.Message.Message), senderJID)
+					pushName := ""
+					if !isFromMe {
+						pushName = cleanName(msg.Message.GetPushName())
+					}
+					messageStore.SetMessageExtras(msgID, chatJID, extractQuotedText(msg.Message.Message), senderJID, pushName)
 					// Log successful message storage
 					if mediaType != "" {
 						logger.Infof("Stored message: [%s] %s -> %s: [%s: %s] %s",

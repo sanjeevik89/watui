@@ -134,9 +134,15 @@ func indexOfJID(contacts []types.Contact, jid string) int {
 	return -1
 }
 
+// unknownContact labels someone WhatsApp has given no name or number for.
+const unknownContact = "Unknown contact"
+
 func displayName(c types.Contact) string {
 	if strings.TrimSpace(c.Name) != "" {
 		return c.Name
 	}
-	return FormatPeerLabel(c.JID)
+	if label := FormatPeerLabel(c.JID); label != "" {
+		return label
+	}
+	return unknownContact
 }

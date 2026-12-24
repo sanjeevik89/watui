@@ -118,8 +118,9 @@ func TestFilterUnreadAndSortKeys(t *testing.T) {
 	assert.Equal(t, SortAlpha, m.listOpts.Sort)
 	assert.Equal(t, "Alice Johnson", m.visibleChats()[0].Name)
 	view := m.View()
-	assert.Contains(t, view, "Unread · A–Z")
-	assert.Contains(t, view, "● All")
+	assert.Contains(t, view, "sort: alpha")
+	assert.Contains(t, view, "unread_only on")
+	assert.Contains(t, view, "CHATS (all · unread · A-Z)")
 }
 
 func TestPaginationOpensTheChatOnTheNewPage(t *testing.T) {
@@ -143,8 +144,8 @@ func TestPaginationOpensTheChatOnTheNewPage(t *testing.T) {
 	m = press(m, "n")
 	assert.Equal(t, jid(size), m.activeChat)
 	assert.Equal(t, 1, m.sidebar.currentPage)
-	assert.Contains(t, m.View(), "page 2/3")
-	assert.Contains(t, m.View(), fmt.Sprintf("%d–%d of 25", size+1, 2*size))
+	assert.Contains(t, m.View(), "page: 2/3")
+	assert.Contains(t, m.View(), "- P2")
 
 	m = press(m, "n")
 	assert.Equal(t, jid(2*size), m.activeChat, "first chat of page 3")
@@ -170,7 +171,7 @@ func TestReplyPickMovesAndClears(t *testing.T) {
 
 	// In the message box Esc clears the quote before leaving the box
 	m = press(m, "tab", "up")
-	assert.Contains(t, m.View(), "Replying to")
+	assert.Contains(t, m.View(), "↪")
 	m = press(m, "esc")
 	assert.Equal(t, "", m.replyToID)
 	assert.Equal(t, "input", m.mode)
@@ -280,7 +281,7 @@ func TestShortcutsWorkOnEveryKeyboard(t *testing.T) {
 	}
 	for name, m := range map[string]Model{"list": readyModel(t, 80, 24), "chat": press(readyModel(t, 80, 24), "j")} {
 		lines := strings.Split(m.View(), "\n")
-		assert.Contains(t, lines[len(lines)-1], "? help", "%s footer at 80 columns", name)
+		assert.Contains(t, lines[len(lines)-1], "[?]: Help", "%s footer at 80 columns", name)
 	}
 	help := press(readyModel(t, 80, 24), "?").View()
 	for _, want := range []string{"space / b", "ctrl+d / u", "g / G", "↑ ↓  k j", helpExtras} {
@@ -393,8 +394,8 @@ func TestMediaDownloadAndOpenFeedback(t *testing.T) {
 		types.Message{ID: "media1", MediaType: "image", Timestamp: time.Now()})
 	m = press(m, "d")
 	assert.Contains(t, m.flash, "needs the bridge")
-	assert.Contains(t, m.View(), "▣ Photo")
-	assert.Contains(t, m.View(), "d to download")
+	assert.Contains(t, m.View(), "[image]")
+	assert.Contains(t, m.View(), "[d to download]")
 
 	var opened string
 	orig := openFile
@@ -403,7 +404,7 @@ func TestMediaDownloadAndOpenFeedback(t *testing.T) {
 
 	next, _ := m.Update(mediaDownloadedMsg{msgID: "media1", path: "/tmp/watui/a.jpg"})
 	m = next.(Model)
-	assert.Contains(t, m.View(), "ctrl+o to open")
+	assert.Contains(t, m.View(), "[saved · Ctrl+O to open]")
 	m = press(m, "ctrl+o")
 	assert.Equal(t, "/tmp/watui/a.jpg", opened)
 }

@@ -17,6 +17,7 @@ type Message struct {
 	MediaType  string // "image", "video", "audio", "document" or "" for text
 	Filename   string // Media filename suggested by the bridge
 	QuotedText string // Snippet of the message this one replies to
+	SenderName string // Author's name as resolved by the bridge ("" if unknown or own)
 }
 
 // Contact represents a WhatsApp contact
@@ -29,6 +30,7 @@ type Contact struct {
 	LastMsg         string
 	LastMessageTime time.Time
 	Unread          int
+	Phone           string // +E.164 number of a direct chat, when known
 }
 
 // ConnectionStatus represents the connection state

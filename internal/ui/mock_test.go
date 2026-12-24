@@ -130,16 +130,19 @@ func (h *harness) open(name string) {
 
 func (h *harness) view() string { return h.m.View() }
 
+// screen is the visible text of the frame: no colours and no cursor anchors.
+func (h *harness) screen() string { return ansi.Strip(h.m.View()) }
+
 func TestMockBridgeStartsLiveAndConnected(t *testing.T) {
 	h := newHarness(t, 120, 34)
 	assert.Equal(t, "chat", h.m.mode)
 	assert.True(t, h.m.live)
 	assert.True(t, h.m.connected)
-	view := h.view()
-	assert.Contains(t, view, "● Connected")
+	view := h.screen()
+	assert.Contains(t, view, "● connected")
 	assert.Contains(t, view, "Platform Team")
-	assert.Contains(t, view, "8 unread")
-	assert.Contains(t, view, "Pick a chat on the left to start")
+	assert.Contains(t, view, "Unread: 8")
+	assert.Contains(t, view, "Move through chats to preview")
 }
 
 func TestMockBridgeConversationFlow(t *testing.T) {
@@ -148,8 +151,8 @@ func TestMockBridgeConversationFlow(t *testing.T) {
 
 	view := h.view()
 	assert.Contains(t, view, "Booked! Saturday 7pm")
-	assert.Contains(t, view, "▣ Photo · ramen-menu.jpg")
-	assert.Contains(t, view, "Today")
+	assert.Contains(t, view, "[image] ramen-menu.jpg")
+	assert.Contains(t, view, "] Priya Raman")
 
 	// Writing marks the chat read on the bridge
 	h.keys("tab")
@@ -158,7 +161,7 @@ func TestMockBridgeConversationFlow(t *testing.T) {
 
 	// Reply to the newest message; the bridge gets reply_to_id, then auto-replies
 	h.keys("up")
-	assert.Contains(t, h.view(), "Replying to")
+	assert.Contains(t, h.view(), "↪ Priya Raman:")
 	h.typeText("Sure, I'll tell him")
 	h.keys("enter")
 	sends := h.bridge.Sends()
@@ -169,7 +172,7 @@ func TestMockBridgeConversationFlow(t *testing.T) {
 
 	time.Sleep(60 * time.Millisecond) // let the auto-reply land
 	h.run(h.m.pollUpdatesCmd(h.m.updateCursor, 0))
-	assert.Contains(t, h.view(), "Got it 👍")
+	assert.Contains(t, h.screen(), "Got it 👍")
 }
 
 func TestMockBridgeLiveMessageInAnotherChat(t *testing.T) {
@@ -181,7 +184,7 @@ func TestMockBridgeLiveMessageInAnotherChat(t *testing.T) {
 	assert.Equal(t, 1, h.m.contacts["120363000000000003@g.us"].Unread)
 	view := h.view()
 	assert.Contains(t, view, "Weather looks perfect")
-	assert.Contains(t, view, "9 unread")
+	assert.Contains(t, view, "Unread: 9")
 	assert.Equal(t, "Marcus Chen", displayName(h.m.contacts[h.m.activeChat]), "the open chat stays open")
 }
 
@@ -190,7 +193,7 @@ func TestMockBridgeDownloadMedia(t *testing.T) {
 	h.open("Marcus Chen")
 	h.keys("d")
 	assert.Contains(t, h.m.flash, "Q1-roadmap-v3.pdf")
-	assert.Contains(t, h.view(), "✓ saved · ctrl+o to open")
+	assert.Contains(t, h.view(), "[saved · Ctrl+O to open]")
 }
 
 // TestEveryScreenFitsWithMockData walks every screen at several sizes and checks

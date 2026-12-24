@@ -27,6 +27,7 @@ func (store *MessageStore) migrate() error {
 		"ALTER TABLE chats ADD COLUMN unread_count INTEGER NOT NULL DEFAULT 0",
 		"ALTER TABLE messages ADD COLUMN quoted_text TEXT",
 		"ALTER TABLE messages ADD COLUMN sender_jid TEXT",
+		"ALTER TABLE messages ADD COLUMN sender_name TEXT",
 	}
 	for _, stmt := range alters {
 		if _, err := store.db.Exec(stmt); err != nil && !strings.Contains(err.Error(), "duplicate column") {
@@ -51,11 +52,14 @@ func (store *MessageStore) SetUnread(chatJID string, n int) error {
 	return err
 }
 
-// SetMessageExtras records the quoted-message snippet and full sender JID for a stored message.
-func (store *MessageStore) SetMessageExtras(id, chatJID, quotedText, senderJID string) error {
+// SetMessageExtras records the quoted-message snippet, the full sender JID and the
+// push name the message carried. An empty push name keeps a known one.
+func (store *MessageStore) SetMessageExtras(id, chatJID, quotedText, senderJID, pushName string) error {
 	_, err := store.db.Exec(
-		"UPDATE messages SET quoted_text = ?, sender_jid = ? WHERE id = ? AND chat_jid = ?",
-		quotedText, senderJID, id, chatJID,
+		`UPDATE messages SET quoted_text = ?, sender_jid = ?,
+			sender_name = CASE WHEN ? <> '' THEN ? ELSE sender_name END
+		WHERE id = ? AND chat_jid = ?`,
+		quotedText, senderJID, pushName, pushName, id, chatJID,
 	)
 	return err
 }
@@ -81,6 +85,7 @@ func (store *MessageStore) ListChats(limit int) ([]ChatInfo, error) {
 	}
 	defer rows.Close()
 
+	ctx := context.Background()
 	chats := []ChatInfo{}
 	for rows.Next() {
 		var c ChatInfo
@@ -88,8 +93,9 @@ func (store *MessageStore) ListChats(limit int) ([]ChatInfo, error) {
 		if err := rows.Scan(&c.JID, &c.Name, &last, &c.Unread, &c.LastMsg); err != nil {
 			return nil, err
 		}
-		if c.Name == "" {
-			c.Name = c.JID
+		c.Name = store.names.ChatName(ctx, c.JID, c.Name)
+		if jid, err := types.ParseJID(c.JID); err == nil && jid.Server != types.GroupServer {
+			c.Phone = store.names.Phone(ctx, jid)
 		}
 		if last.Valid {
 			c.LastMessageTime = last.Time.Unix()
@@ -107,7 +113,8 @@ func (store *MessageStore) ListMessages(chatJID string, limit int) ([]MessageInf
 	twoHoursAgo := time.Now().Add(-2 * time.Hour)
 	rows, err := store.db.Query(`
 		SELECT COALESCE(id, ''), COALESCE(sender, ''), COALESCE(content, ''), timestamp, is_from_me,
-			COALESCE(media_type, ''), COALESCE(filename, ''), COALESCE(quoted_text, '')
+			COALESCE(media_type, ''), COALESCE(filename, ''), COALESCE(quoted_text, ''),
+			COALESCE(sender_jid, ''), COALESCE(sender_name, '')
 		FROM messages
 		WHERE chat_jid = ? AND timestamp >= ?
 		ORDER BY timestamp DESC LIMIT ?`, chatJID, twoHoursAgo, limit)
@@ -116,14 +123,18 @@ func (store *MessageStore) ListMessages(chatJID string, limit int) ([]MessageInf
 	}
 	defer rows.Close()
 
+	ctx := context.Background()
 	var newestFirst []MessageInfo
 	for rows.Next() {
 		var m MessageInfo
 		var ts time.Time
-		if err := rows.Scan(&m.ID, &m.From, &m.Text, &ts, &m.IsFromMe, &m.MediaType, &m.Filename, &m.QuotedText); err != nil {
+		var pushName string
+		if err := rows.Scan(&m.ID, &m.From, &m.Text, &ts, &m.IsFromMe, &m.MediaType, &m.Filename, &m.QuotedText,
+			&m.SenderJID, &pushName); err != nil {
 			return nil, err
 		}
 		m.Timestamp = ts.Unix()
+		store.nameSender(ctx, &m, pushName)
 		newestFirst = append(newestFirst, m)
 	}
 	if err := rows.Err(); err != nil {
@@ -166,7 +177,8 @@ func (store *MessageStore) ListUpdates(after int64, limit int) (int64, []UpdateI
 	rows, err := store.db.Query(`
 		SELECT m.rowid, COALESCE(m.id, ''), m.chat_jid, COALESCE(c.name, ''), COALESCE(m.sender, ''),
 			COALESCE(m.content, ''), m.timestamp, m.is_from_me, COALESCE(m.media_type, ''),
-			COALESCE(m.filename, ''), COALESCE(m.quoted_text, '')
+			COALESCE(m.filename, ''), COALESCE(m.quoted_text, ''),
+			COALESCE(m.sender_jid, ''), COALESCE(m.sender_name, '')
 		FROM messages m LEFT JOIN chats c ON c.jid = m.chat_jid
 		WHERE m.rowid > ?
 		ORDER BY m.rowid ASC LIMIT ?`, after, limit)
@@ -175,25 +187,34 @@ func (store *MessageStore) ListUpdates(after int64, limit int) (int64, []UpdateI
 	}
 	defer rows.Close()
 
+	ctx := context.Background()
 	cursor := after
 	for rows.Next() {
 		var u UpdateInfo
 		var rowid int64
 		var ts time.Time
+		var pushName string
 		if err := rows.Scan(&rowid, &u.ID, &u.ChatJID, &u.ChatName, &u.From, &u.Text, &ts,
-			&u.IsFromMe, &u.MediaType, &u.Filename, &u.QuotedText); err != nil {
+			&u.IsFromMe, &u.MediaType, &u.Filename, &u.QuotedText, &u.SenderJID, &pushName); err != nil {
 			return after, nil, err
 		}
 		u.Timestamp = ts.Unix()
-		if u.ChatName == "" {
-			u.ChatName = u.ChatJID
-		}
+		u.ChatName = store.names.ChatName(ctx, u.ChatJID, u.ChatName)
+		store.nameSender(ctx, &u.MessageInfo, pushName)
 		if rowid > cursor {
 			cursor = rowid
 		}
 		updates = append(updates, u)
 	}
 	return cursor, updates, rows.Err()
+}
+
+// nameSender fills in the author's name of a message someone else sent.
+func (store *MessageStore) nameSender(ctx context.Context, m *MessageInfo, pushName string) {
+	if m.IsFromMe {
+		return
+	}
+	m.SenderName = store.names.SenderName(ctx, m.SenderJID, m.From, pushName)
 }
 
 // extractQuotedText returns a short snippet of the message this message replies to, if any.

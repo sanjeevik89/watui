@@ -4,6 +4,51 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Changed - wa-tui look
+
+- The interface now follows [gtchakama/wa-tui](https://github.com/gtchakama/wa-tui): single-line bordered panes
+  with the pane name in the top edge (accent when active), a one-line `WaTUI | MODE | Unread: N` top bar and a
+  one-line `[Key]: Action` footer; the keys are unchanged
+- Browsing shows `chats` | `preview` | `meta`; writing shows `chats` | `thread` | `chat info`; below 100 columns
+  the side pane is left out
+- Chat list: `filter` / `sort` / `page` lines, two-line rows (`Name [unread] [dm|grp] time` over the last
+  message), bold unread chats and an underlined cursor; the coloured initials are gone
+- Messages: `[time] Name` over the text while browsing, `[time] Name: text (re: …) ✓✓` while writing, with a
+  `↪ Author: quote  Esc clear` bar; bubbles are gone
+- Search is wa-tui's centred box with Chats / Messages sections; the theme picker is a full-screen settings view
+  with a `palettes` list and a sample preview; login is wa-tui's boot screen and a `link_steps` pane beside the QR
+- Palettes are foreground-only, like wa-tui's: Ocean (new default), Matrix, Amber, Nord, Paper, plus Midnight and
+  WhatsApp dark; saved theme IDs still work
+
+### Fixed - garbled screen with emoji and non-Latin text
+
+- Moving through chats could garble the screen: terminals that size every code point on its own (ChromeOS
+  Terminal, xterm.js) drew `👍🏽`, flags, keycaps and Indic vowel signs wider than the layout counted, so the line
+  wrapped and every row below it moved down. Three layers now keep the screen intact on any terminal:
+  - Line wrap (DECAWM) is off while WaTUI runs, and the last column stays empty, so a row can't spill onto the next
+  - Text terminals disagree on is anchored: its cells are cleared first (ECH) and the cursor is moved to where the
+    layout says it ends (CHA), so borders and the next word land in the right column whatever width the terminal used
+  - The layout measures every code point (flag letters as two cells), the widest any terminal uses, and cuts with
+    the same measure; `x/ansi`'s `TruncateWc` counts clusters and disagreed with it
+- Chat text is cleaned before it is drawn: escape sequences, control characters (BEL, NUL, DEL, C1), bidi overrides
+  and isolates are removed instead of reaching the terminal, as are variation selectors, skin-tone modifiers, keycap
+  marks and tag characters (the emoji themselves stay). Group sender names, quotes and notification titles were not
+  cleaned before
+
+### Fixed - contact names
+
+- Chats and group senders showed phone numbers (or LID digits) instead of names. The bridge now
+  resolves names when chats and messages are read: address-book full name, first name, business
+  name, then push name, looking up both the LID and the phone number. The first name it ever saw
+  (often the bare number, because contacts and push names arrive after the history sync) no
+  longer sticks.
+- Group names come from the group subjects (`GetJoinedGroups` after connecting, and group-change
+  events) instead of "Group <id>".
+- Stored names are refreshed after contact, push-name and history syncs. If the address book
+  was never synced, the bridge fetches it once after connecting.
+- API: `/api/chats` adds optional `phone`; messages add optional `sender_jid` and `sender_name`.
+  The TUI shows `sender_name` for group senders and never turns a LID into a "+number".
+
 ### Changed - keyboard shortcuts that work on every keyboard
 
 - Every action now has a key that Chromebook, Mac, Windows and compact (75%, 65%) keyboards all have; F-keys,

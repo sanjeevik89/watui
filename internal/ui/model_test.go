@@ -125,7 +125,7 @@ func TestModel_QRCodeDisplay(t *testing.T) {
 	// Verify QR code is in view
 	assert.NotEmpty(t, view, "View should not be empty")
 	// Note: Exact QR rendering depends on qrterminal output
-	assert.Contains(t, view, "Scan the QR code above with WhatsApp on your phone")
+	assert.Contains(t, view, "Scan the code with WhatsApp on your phone")
 }
 
 // TestModel_LoadingState tests loading message when waiting for QR
