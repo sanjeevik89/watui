@@ -14,6 +14,8 @@ type Config struct {
 	VimMode       bool
 	AutoReconnect bool
 	BridgeURL     string // URL of WhatsApp bridge API (e.g., "http://localhost:8080")
+	SettingsPath  string // Persisted user preferences (theme); empty disables persistence
+	DownloadDir   string // Where downloaded media is copied (WATUI_DOWNLOAD_DIR)
 }
 
 // DefaultConfig returns a default configuration
@@ -27,7 +29,14 @@ func DefaultConfig() *Config {
 		bridgeURL = "http://localhost:8080"
 	}
 
+	downloadDir := os.Getenv("WATUI_DOWNLOAD_DIR")
+	if downloadDir == "" {
+		downloadDir = filepath.Join(homeDir, "Downloads", "watui")
+	}
+
 	return &Config{
+		SettingsPath:  filepath.Join(watUIDir, "settings.json"),
+		DownloadDir:   downloadDir,
 		DBPath:        filepath.Join(watUIDir, "watui.db"),
 		CachePath:     filepath.Join(watUIDir, "cache"),
 		LogLevel:      "info",

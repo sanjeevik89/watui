@@ -1,0 +1,86 @@
+name: Test
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Go ${{ matrix.module }} on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+        module: [watui, bridge]
+    env:
+      CGO_ENABLED: "0"
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Go (TUI)
+        if: matrix.module == 'watui'
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Set up Go (bridge)
+        if: matrix.module == 'bridge'
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: whatsapp-bridge/go.mod
+          cache-dependency-path: whatsapp-bridge/go.sum
+
+      - name: Vet, test and build the TUI
+        if: matrix.module == 'watui'
+        run: |
+          go vet ./...
+          go test ./...
+          go build -o watui ./cmd/watui
+
+      - name: Vet, test and build the bridge
+        if: matrix.module == 'bridge'
+        working-directory: whatsapp-bridge
+        run: |
+          go vet ./...
+          go test ./...
+          go build -o bridge .
+
+  build-linux-arm:
+    name: Build Linux ARM binaries
+    runs-on: ubuntu-latest
+    env:
+      CGO_ENABLED: "0"
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: |
+            go.sum
+            whatsapp-bridge/go.sum
+
+      - name: Cross-compile TUI and bridge (arm64, armv7)
+        run: make build-linux-arm
+
+      - name: Check binaries
+        run: |
+          file bin/*-linux-arm64 bin/*-linux-armv7
+          cd bin && sha256sum -c SHA256SUMS-linux-arm.txt
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: watui-linux-arm-${{ github.sha }}
+          path: |
+            bin/watui-linux-arm64
+            bin/watui-linux-armv7
+            bin/watbridge-linux-arm64
+            bin/watbridge-linux-armv7
+            bin/SHA256SUMS-linux-arm.txt
+          if-no-files-found: error
+          retention-days: 14

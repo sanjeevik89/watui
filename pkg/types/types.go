@@ -4,25 +4,31 @@ import "time"
 
 // Message represents a WhatsApp message
 type Message struct {
-	ID        string
-	From      string    // JID (e.g., "1234567890@s.whatsapp.net")
-	Text      string
-	Timestamp time.Time
-	Delivered bool
-	Read      bool
-	MediaURL  string
-	IsOwn     bool // True if this is the user's own message
+	ID         string
+	From       string // JID (e.g., "1234567890@s.whatsapp.net")
+	Text       string
+	Timestamp  time.Time
+	Delivered  bool
+	Read       bool
+	MediaURL   string
+	IsOwn      bool   // True if this is the user's own message
+	ChatJID    string // Chat the message belongs to (set for live updates)
+	ChatName   string // Display name of that chat (set for live updates)
+	MediaType  string // "image", "video", "audio", "document" or "" for text
+	Filename   string // Media filename suggested by the bridge
+	QuotedText string // Snippet of the message this one replies to
 }
 
 // Contact represents a WhatsApp contact
 type Contact struct {
-	JID      string // Unique identifier
-	Name     string
-	IsGroup  bool
-	Presence bool
-	Icon     string // "🟢" for online, "⚫" for offline
-	LastMsg  string
-	Unread   int
+	JID             string // Unique identifier
+	Name            string
+	IsGroup         bool
+	Presence        bool
+	Icon            string // "🟢" for online, "⚫" for offline
+	LastMsg         string
+	LastMessageTime time.Time
+	Unread          int
 }
 
 // ConnectionStatus represents the connection state

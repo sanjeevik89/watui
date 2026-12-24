@@ -2,6 +2,50 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.7.0] - 2026-12-24
+
+### Added - use cases ported from gtchakama/wa-tui
+
+- **Fuzzy finder** (`Ctrl+K` or `/`) over every chat and the open chat's messages; all terms must match
+- **Chat list views**: `1`/`2`/`3` all/direct/groups, `u` unread only, `o` sort (recent / unread first / A–Z), `r` reload
+- **Live updates** by polling the bridge's new `/api/updates` feed; unread badges and total
+- **Notifications**: sound and desktop notification for new messages in other chats
+  (`WATUI_NO_SOUND`, `WATUI_NO_DESKTOP_NOTIFY`, `WATUI_SOUND`)
+- **Quoted replies**: `Ctrl+↑/↓` (`Alt+↑/↓`, `K`/`J`) pick a message; sends with `reply_to_id`
+- **Per-chat drafts**
+- **Media**: placeholders, `d` downloads to `~/Downloads/watui` (`WATUI_DOWNLOAD_DIR`), `Ctrl+O` opens
+- **Colour themes** (`F2`) with live preview, saved to `~/.watui/settings.json`
+- **Mark as read** when you open a chat to type
+- Bridge: `/api/updates`, `/api/read`, `reply_to_id` on `/api/send`; `/api/chats` now ordered newest first
+  with previews and unread counts; `/api/messages` returns IDs and media metadata; additive schema migration
+- GitHub Actions workflow running vet, tests and builds for the TUI and the bridge
+- Linux ARM builds (arm64, armv7) of the TUI and the bridge: `make build-linux-arm`, a CI job that uploads
+  them as artifacts, and a Release workflow that attaches them (with SHA256 checksums) to the GitHub release
+  for any `v*` tag
+
+### Changed
+
+- Dependencies updated to latest: whatsmeow (2026-12-22), modernc sqlite v1.64.0, bubbles v1.0.1,
+  bubbletea v1.3.11, lipgloss v1.1.1, golang.org/x/*, protobuf v1.36.12
+- Go 1.26 or later is now required for the TUI and the bridge (the updated whatsmeow needs it)
+- Bridge: on a WhatsApp "Client outdated (405)" failure, at startup or on a reconnect, it fetches the current
+  WhatsApp Web version, switches to it and connects again, instead of failing until it is rebuilt
+- Bridge: a failed QR pairing ends with its reason at once instead of a 3-minute wait, and a saved session waits for
+  WhatsApp to accept the login rather than a fixed 2 seconds
+
+### Fixed
+
+- `cmd/watui/main.go` was missing from the repository: the `.gitignore` pattern `watui` matched the directory
+- Typing `q` in the message box quit the app
+- The chat pane could not scroll (it was reset to the bottom on every frame)
+- Selecting a chat on page 2 or later opened the wrong chat
+- The layout was taller than the terminal; the sidebar page size now adapts to the window height
+- `/api/chats` returned chats in random order, capped at 20, with JSON field names the client did not read
+- Messages sent from WaTUI disappeared from history (the bridge now stores them)
+- Offline sample data no longer pretends to be an authenticated session
+- A working bridge session could drop back to the login screen with "WhatsApp connection timeout":
+  the auth start time was lost after the first poll, so every later poll looked timed out
+
 ## [0.6.0] - 2026-01-25
 
 ### Changed - Professional UI Overhaul

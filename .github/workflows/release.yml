@@ -1,0 +1,84 @@
+name: Release
+
+# Push a tag like v0.7.0 (or v0.7.0-rc.1 for a pre-release) to publish a GitHub
+# release with Linux ARM builds of the TUI and the bridge attached. Re-run it from
+# the Actions tab with an existing tag to rebuild and replace the files.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing tag to build and attach binaries to (e.g. v0.7.0)
+        required: true
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.event.inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Build and publish ${{ github.event.inputs.tag || github.ref_name }}
+    runs-on: ubuntu-latest
+    env:
+      CGO_ENABLED: "0"
+      TAG: ${{ github.event.inputs.tag || github.ref_name }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: |
+            go.sum
+            whatsapp-bridge/go.sum
+
+      - name: Test before publishing
+        run: |
+          go vet ./... && go test ./...
+          cd whatsapp-bridge && go vet ./... && go test ./...
+
+      - name: Cross-compile TUI and bridge (arm64, armv7)
+        run: |
+          make build-linux-arm
+          cd bin && sha256sum -c SHA256SUMS-linux-arm.txt
+
+      - name: Write release notes
+        run: |
+          cat > notes.md <<NOTES
+          ## Linux ARM downloads
+
+          | File | Runs on |
+          |------|---------|
+          | \`watui-linux-arm64\`, \`watbridge-linux-arm64\` | 64-bit ARM Linux (Raspberry Pi 4/5 with a 64-bit OS, AWS Graviton, ...) |
+          | \`watui-linux-armv7\`, \`watbridge-linux-armv7\` | 32-bit ARMv7 Linux (older Raspberry Pi, 32-bit Raspberry Pi OS) |
+
+          Static binaries — no Go or libraries needed on the device.
+
+          \`\`\`bash
+          sha256sum -c SHA256SUMS-linux-arm.txt --ignore-missing
+          chmod +x watbridge-linux-arm64 watui-linux-arm64
+          ./watbridge-linux-arm64   # scan the QR code once; data is kept in ./store
+          ./watui-linux-arm64       # in another terminal
+          \`\`\`
+
+          NOTES
+
+      - name: Create or update the release
+        run: |
+          files="bin/watui-linux-arm64 bin/watui-linux-armv7 bin/watbridge-linux-arm64 bin/watbridge-linux-armv7 bin/SHA256SUMS-linux-arm.txt"
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$TAG" $files --clobber --repo "$GITHUB_REPOSITORY"
+          else
+            prerelease=""
+            case "$TAG" in *-*) prerelease="--prerelease" ;; esac
+            gh release create "$TAG" $files --repo "$GITHUB_REPOSITORY" --verify-tag \
+              --title "WaTUI $TAG" --notes-file notes.md --generate-notes $prerelease
+          fi
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY"

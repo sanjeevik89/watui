@@ -90,7 +90,13 @@ func NewMessageStore() (*MessageStore, error) {
 		return nil, fmt.Errorf("failed to create tables: %v", err)
 	}
 
-	return &MessageStore{db: db}, nil
+	store := &MessageStore{db: db}
+	if err := store.migrate(); err != nil {
+		db.Close()
+		return nil, err
+	}
+
+	return store, nil
 }
 
 // Close the database connection
@@ -98,10 +104,14 @@ func (store *MessageStore) Close() error {
 	return store.db.Close()
 }
 
-// Store a chat in the database
+// Store a chat in the database. This is an upsert so the unread counter survives
+// updates, and an empty name never overwrites a known one.
 func (store *MessageStore) StoreChat(jid, name string, lastMessageTime time.Time) error {
 	_, err := store.db.Exec(
-		"INSERT OR REPLACE INTO chats (jid, name, last_message_time) VALUES (?, ?, ?)",
+		`INSERT INTO chats (jid, name, last_message_time) VALUES (?, ?, ?)
+		ON CONFLICT(jid) DO UPDATE SET
+			name = CASE WHEN excluded.name <> '' THEN excluded.name ELSE chats.name END,
+			last_message_time = excluded.last_message_time`,
 		jid, name, lastMessageTime,
 	)
 	return err
@@ -201,10 +211,13 @@ type SendMessageRequest struct {
 	Recipient string `json:"recipient"`
 	Message   string `json:"message"`
 	MediaPath string `json:"media_path,omitempty"`
+	// ReplyToID quotes a stored message from the same chat (optional).
+	ReplyToID string `json:"reply_to_id,omitempty"`
 }
 
-// Function to send a WhatsApp message
-func sendWhatsAppMessage(client *whatsmeow.Client, recipient string, message string, mediaPath string) (bool, string) {
+// Function to send a WhatsApp message. Sent messages are stored so they appear in
+// /api/messages and /api/updates (whatsmeow does not echo our own sends back).
+func sendWhatsAppMessage(client *whatsmeow.Client, messageStore *MessageStore, recipient string, message string, mediaPath string, replyToID string) (bool, string) {
 	if !client.IsConnected() {
 		return false, "Not connected to WhatsApp"
 	}
@@ -362,11 +375,39 @@ func sendWhatsAppMessage(client *whatsmeow.Client, recipient string, message str
 		msg.Conversation = proto.String(message)
 	}
 
+	// Quote the replied-to message, if any
+	quotedText := ""
+	if replyToID != "" {
+		ci, q, err := replyContext(client, messageStore, recipientJID, replyToID)
+		if err != nil {
+			return false, fmt.Sprintf("Error building reply: %v", err)
+		}
+		attachContext(msg, ci)
+		quotedText = q
+	}
+
 	// Send message
-	_, err = client.SendMessage(context.Background(), recipientJID, msg)
+	resp, err := client.SendMessage(context.Background(), recipientJID, msg)
 
 	if err != nil {
 		return false, fmt.Sprintf("Error sending message: %v", err)
+	}
+
+	// Persist the sent message so it shows up in the chat history and update feed
+	if messageStore != nil && client.Store.ID != nil {
+		chatJID := recipientJID.String()
+		mediaType, filename, _, _, _, _, _ := extractMediaInfo(msg)
+		if err := messageStore.StoreChat(chatJID, "", resp.Timestamp); err != nil {
+			fmt.Printf("Failed to store chat for sent message: %v\n", err)
+		}
+		if err := messageStore.StoreMessage(resp.ID, chatJID, client.Store.ID.User, message, resp.Timestamp, true,
+			mediaType, filename, "", nil, nil, nil, 0); err != nil {
+			fmt.Printf("Failed to store sent message: %v\n", err)
+		} else {
+			messageStore.SetMessageExtras(resp.ID, chatJID, quotedText, client.Store.ID.ToNonAD().String())
+		}
+		// Replying from this client implies the chat has been read
+		messageStore.SetUnread(chatJID, 0)
 	}
 
 	return true, fmt.Sprintf("Message sent to %s", recipient)
@@ -435,6 +476,12 @@ func handleMessage(client *whatsmeow.Client, messageStore *MessageStore, msg *ev
 		return
 	}
 
+	// Redeliveries must not bump the unread counter twice
+	var seen int
+	alreadyStored := messageStore.db.QueryRow(
+		"SELECT 1 FROM messages WHERE id = ? AND chat_jid = ?", msg.Info.ID, chatJID,
+	).Scan(&seen) == nil
+
 	// Store message in database
 	err = messageStore.StoreMessage(
 		msg.Info.ID,
@@ -455,6 +502,14 @@ func handleMessage(client *whatsmeow.Client, messageStore *MessageStore, msg *ev
 	if err != nil {
 		logger.Warnf("Failed to store message: %v", err)
 	} else {
+		messageStore.SetMessageExtras(msg.Info.ID, chatJID, extractQuotedText(msg.Message), msg.Info.Sender.ToNonAD().String())
+		if msg.Info.IsFromMe {
+			// Sending from another device means the chat has been read there
+			messageStore.SetUnread(chatJID, 0)
+		} else if !alreadyStored {
+			messageStore.AddUnread(chatJID, 1)
+		}
+
 		// Log message reception
 		timestamp := msg.Info.Timestamp.Format("2006-01-02 15:04:05")
 		direction := "←"
@@ -486,13 +541,15 @@ type DownloadMediaResponse struct {
 }
 
 // ChatInfo represents a single chat for the chats list API
+// (field names match what the WaTUI client decodes)
 type ChatInfo struct {
-	JID      string `json:"jid"`
-	Name     string `json:"name"`
-	IsGroup  bool   `json:"is_group"`
-	LastMsg  string `json:"last_msg"`
-	Unread   int    `json:"unread"`
-	Presence bool   `json:"presence"`
+	JID             string `json:"jid"`
+	Name            string `json:"name"`
+	IsGroup         bool   `json:"is_group"`
+	LastMsg         string `json:"last_message"`
+	LastMessageTime int64  `json:"last_message_time"`
+	Unread          int    `json:"unread_count"`
+	Presence        bool   `json:"presence"`
 }
 
 // ChatsListResponse represents the response for the chats list API
@@ -504,11 +561,14 @@ type ChatsListResponse struct {
 
 // MessageInfo represents a single message for the messages list API
 type MessageInfo struct {
-	ID        string `json:"id"`
-	From      string `json:"from"`
-	Text      string `json:"text"`
-	Timestamp int64  `json:"timestamp"`
-	IsFromMe  bool   `json:"is_from_me"`
+	ID         string `json:"id"`
+	From       string `json:"from"`
+	Text       string `json:"text"`
+	Timestamp  int64  `json:"timestamp"`
+	IsFromMe   bool   `json:"is_from_me"`
+	MediaType  string `json:"media_type,omitempty"`
+	Filename   string `json:"filename,omitempty"`
+	QuotedText string `json:"quoted_text,omitempty"`
 }
 
 // MessagesListResponse represents the response for the messages list API
@@ -754,7 +814,7 @@ func startRESTServer(client *whatsmeow.Client, messageStore *MessageStore, port 
 		fmt.Println("Received request to send message", req.Message, req.MediaPath)
 
 		// Send the message
-		success, message := sendWhatsAppMessage(client, req.Recipient, req.Message, req.MediaPath)
+		success, message := sendWhatsAppMessage(client, messageStore, req.Recipient, req.Message, req.MediaPath, req.ReplyToID)
 		fmt.Println("Message sent", success, message)
 		// Set response headers
 		w.Header().Set("Content-Type", "application/json")
@@ -830,8 +890,15 @@ func startRESTServer(client *whatsmeow.Client, messageStore *MessageStore, port 
 			return
 		}
 
-		// Get all chats from the database
-		chatsMap, err := messageStore.GetChats()
+		// Optional ?limit=N (default: every chat), newest first
+		limit := 0
+		if s := r.URL.Query().Get("limit"); s != "" {
+			if parsed, err := stringToInt(s); err == nil {
+				limit = parsed
+			}
+		}
+
+		chats, err := messageStore.ListChats(limit)
 		if err != nil {
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusInternalServerError)
@@ -841,40 +908,6 @@ func startRESTServer(client *whatsmeow.Client, messageStore *MessageStore, port 
 				Chats:   []ChatInfo{},
 			})
 			return
-		}
-
-		// Convert map to slice and get additional info for each chat (limited to 20)
-		chats := make([]ChatInfo, 0, 20)
-		chatCount := 0
-		for jid, lastMsgTime := range chatsMap {
-			if chatCount >= 20 {
-				break
-			}
-			// Get chat name from database
-			var chatName string
-			err := messageStore.db.QueryRow("SELECT name FROM chats WHERE jid = ?", jid).Scan(&chatName)
-			if err != nil {
-				chatName = jid
-			}
-
-			// Determine if it's a group by JID suffix
-			isGroup := strings.HasSuffix(jid, "@g.us")
-
-			// Get unread count (placeholder - always 0 for now)
-			unread := 0
-
-			// Determine presence (placeholder - assume online)
-			presence := true
-
-			chats = append(chats, ChatInfo{
-				JID:      jid,
-				Name:     chatName,
-				IsGroup:  isGroup,
-				LastMsg:  lastMsgTime.Format("2006-01-02 15:04"),
-				Unread:   unread,
-				Presence: presence,
-			})
-			chatCount++
 		}
 
 		// Set response headers
@@ -920,8 +953,8 @@ func startRESTServer(client *whatsmeow.Client, messageStore *MessageStore, port 
 			}
 		}
 
-		// Get messages from the database
-		dbMessages, err := messageStore.GetMessages(chatJID, limit)
+		// Get messages from the database (oldest first, with IDs and media info)
+		messages, err := messageStore.ListMessages(chatJID, limit)
 		if err != nil {
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusInternalServerError)
@@ -931,18 +964,6 @@ func startRESTServer(client *whatsmeow.Client, messageStore *MessageStore, port 
 				Messages: []MessageInfo{},
 			})
 			return
-		}
-
-		// Convert Message objects to MessageInfo for API response
-		messages := make([]MessageInfo, 0, len(dbMessages))
-		for _, msg := range dbMessages {
-			messages = append(messages, MessageInfo{
-				ID:        "", // Message ID not available in Message struct
-				From:      msg.Sender,
-				Text:      msg.Content,
-				Timestamp: msg.Time.Unix(),
-				IsFromMe:  msg.IsFromMe,
-			})
 		}
 
 		// Set response headers
@@ -977,6 +998,9 @@ func startRESTServer(client *whatsmeow.Client, messageStore *MessageStore, port 
 			Message:       fmt.Sprintf("Authentication status: %v", authenticated),
 		})
 	})
+
+	// WaTUI endpoints: /api/updates (live feed) and /api/read (mark as read)
+	registerWatuiHandlers(client, messageStore)
 
 	// Start the server
 	serverAddr := fmt.Sprintf(":%d", port)
@@ -1038,6 +1062,10 @@ func main() {
 	}
 	defer messageStore.Close()
 
+	// Login outcomes, recorded for the startup code and the reconnect watcher
+	connectedEvt := make(chan struct{}, 1)
+	outdatedEvt := make(chan struct{}, 1)
+
 	// Setup event handling for messages and history sync
 	client.AddEventHandler(func(evt interface{}) {
 		switch v := evt.(type) {
@@ -1049,54 +1077,82 @@ func main() {
 			// Process history sync events
 			handleHistorySync(client, messageStore, v, logger)
 
+		case *events.Receipt:
+			// The chat was read on another of our devices: clear its unread counter
+			if v.IsFromMe && (v.Type == types.ReceiptTypeRead || v.Type == types.ReceiptTypeReadSelf) {
+				messageStore.SetUnread(v.Chat.String(), 0)
+			}
+
 		case *events.Connected:
 			logger.Infof("Connected to WhatsApp")
+			notifyOnce(connectedEvt)
+
+		case *events.ClientOutdated:
+			notifyOnce(outdatedEvt)
 
 		case *events.LoggedOut:
 			logger.Warnf("Device logged out, please scan QR code to log in again")
 		}
 	})
 
-	// Create channel to track connection success
-	connected := make(chan bool, 1)
-
 	// Connect to WhatsApp
+	var connect func() error
 	if client.Store.ID == nil {
 		// No ID stored, this is a new client, need to pair with phone
-		qrChan, _ := client.GetQRChannel(context.Background())
-		err = client.Connect()
-		if err != nil {
-			logger.Errorf("Failed to connect: %v", err)
-			return
-		}
-
-		// Print QR code for pairing with phone
-		for evt := range qrChan {
-			if evt.Event == "code" {
-				fmt.Println("\nScan this QR code with your WhatsApp app:")
-				qrterminal.GenerateHalfBlock(evt.Code, qrterminal.L, os.Stdout)
-			} else if evt.Event == "success" {
-				connected <- true
-				break
+		connect = func() error {
+			qrChan, err := client.GetQRChannel(context.Background())
+			if err != nil {
+				return fmt.Errorf("failed to start pairing: %w", err)
 			}
-		}
-
-		// Wait for connection
-		select {
-		case <-connected:
-			fmt.Println("\nSuccessfully connected and authenticated!")
-		case <-time.After(3 * time.Minute):
-			logger.Errorf("Timeout waiting for QR code scan")
-			return
+			if err := client.Connect(); err != nil {
+				return fmt.Errorf("failed to connect: %w", err)
+			}
+			// Print QR codes until pairing ends; the channel closes on any final outcome
+			last := ""
+			for evt := range qrChan {
+				last = evt.Event
+				switch evt.Event {
+				case whatsmeow.QRChannelEventCode:
+					fmt.Println("\nScan this QR code with your WhatsApp app:")
+					qrterminal.GenerateHalfBlock(evt.Code, qrterminal.L, os.Stdout)
+				case whatsmeow.QRChannelSuccess.Event:
+					fmt.Println("\nSuccessfully connected and authenticated!")
+					return nil
+				case whatsmeow.QRChannelClientOutdated.Event:
+					return errClientOutdated
+				case whatsmeow.QRChannelEventError:
+					logger.Warnf("Pairing error: %v", evt.Error)
+				}
+			}
+			if last == whatsmeow.QRChannelTimeout.Event {
+				return fmt.Errorf("timeout waiting for QR code scan")
+			}
+			return fmt.Errorf("pairing ended without success (%s)", last)
 		}
 	} else {
-		// Already logged in, just connect
-		err = client.Connect()
-		if err != nil {
-			logger.Errorf("Failed to connect: %v", err)
-			return
+		// Already logged in: connect and wait for WhatsApp to accept the session
+		connect = func() error {
+			if err := client.Connect(); err != nil {
+				return fmt.Errorf("failed to connect: %w", err)
+			}
+			select {
+			case <-connectedEvt:
+				return nil
+			case <-outdatedEvt:
+				return errClientOutdated
+			case <-time.After(30 * time.Second):
+				return fmt.Errorf("timed out waiting for WhatsApp to accept the session")
+			}
 		}
-		connected <- true
+	}
+	reset := func() {
+		client.Disconnect()
+		drain(connectedEvt)
+		drain(outdatedEvt)
+	}
+	if err := connectWithVersionRetry(context.Background(), logger, connect, reset); err != nil {
+		logger.Errorf("%v", err)
+		return
 	}
 
 	// Wait a moment for connection to stabilize
@@ -1108,6 +1164,10 @@ func main() {
 	}
 
 	fmt.Println("\n✓ Connected to WhatsApp! Type 'help' for commands.")
+
+	// From here on a 405 can only come from a reconnect; startup handled its own
+	drain(outdatedEvt)
+	go watchClientOutdated(client, outdatedEvt, logger)
 
 	// Start REST API server
 	startRESTServer(client, messageStore, 8080)
@@ -1250,6 +1310,8 @@ func handleHistorySync(client *whatsmeow.Client, messageStore *MessageStore, his
 			}
 
 			messageStore.StoreChat(chatJID, name, timestamp)
+			// WhatsApp's own unread count for the conversation
+			messageStore.SetUnread(chatJID, int(conversation.GetUnreadCount()))
 
 			// Store messages - limited to last 2 hours
 			twoHoursAgo := time.Now().Add(-2 * time.Hour)
@@ -1342,6 +1404,13 @@ func handleHistorySync(client *whatsmeow.Client, messageStore *MessageStore, his
 					logger.Warnf("Failed to store history message: %v", err)
 				} else {
 					syncedCount++
+					senderJID := chatJID
+					if msg.Message.Key != nil && msg.Message.Key.GetParticipant() != "" {
+						senderJID = msg.Message.Key.GetParticipant()
+					} else if isFromMe && client.Store.ID != nil {
+						senderJID = client.Store.ID.ToNonAD().String()
+					}
+					messageStore.SetMessageExtras(msgID, chatJID, extractQuotedText(msg.Message.Message), senderJID)
 					// Log successful message storage
 					if mediaType != "" {
 						logger.Infof("Stored message: [%s] %s -> %s: [%s: %s] %s",

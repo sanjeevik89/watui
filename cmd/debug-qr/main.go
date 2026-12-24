@@ -10,7 +10,7 @@ import (
 )
 
 func main() {
-	fmt.Println("=== WaTUI Debug - QR Code Generation Test ===\n")
+	fmt.Print("=== WaTUI Debug - QR Code Generation Test ===\n\n")
 
 	dbPath := os.ExpandEnv("$HOME/.watui/watui.db")
 	fmt.Printf("Database: %s\n\n", dbPath)
@@ -55,7 +55,7 @@ func main() {
 	}()
 
 	// Listen for events
-	fmt.Println("   Waiting for events...\n")
+	fmt.Print("   Waiting for events...\n\n")
 	timeout := time.After(12 * time.Second)
 
 	for {

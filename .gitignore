@@ -31,8 +31,9 @@ go.work.sum
 # Build output
 bin/
 dist/
-watui
-watui-*
+# Built binaries at the repo root only (a bare "watui" also ignored cmd/watui/)
+/watui
+/watui-*
 
 # IDE specific files
 .vscode/
