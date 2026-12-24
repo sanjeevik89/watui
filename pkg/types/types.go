@@ -34,9 +34,11 @@ type Contact struct {
 	Phone           string // +E.164 number of a direct chat, when known
 	// Muted is true while the chat is muted on your phone: WaTUI then plays no
 	// sound and shows no notification for it. MutedUntil is when the mute ends,
-	// or the zero time when it is muted "always".
+	// or the zero time when it is muted "always". MuteKnown is false when the
+	// bridge doesn't report mutes at all (watbridge before v0.7.1).
 	Muted      bool
 	MutedUntil time.Time
+	MuteKnown  bool
 }
 
 // ConnectionStatus represents the connection state

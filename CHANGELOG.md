@@ -4,6 +4,28 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Added - → moves into the open chat's messages (#13)
+
+- `→` moves the focus from the chat list to the open chat's messages; the preview pane's border
+  lights up instead of the chat list's. There `↑` / `↓` (or `k` / `j`) pick a message, starting at
+  the newest, and `d` downloads that message's media, so media that isn't the newest in the chat
+  can be saved without typing a reply first. `←` goes back to the chat list keeping the pick, `Esc`
+  goes back and clears it, and `Tab` replies to it. The footer, the pick bar and `?` show the keys.
+- With the messages focused, `d` on a message without media says so, instead of downloading the
+  newest media in the chat. `K` / `J`, `Tab` and the other browsing keys are unchanged, and `←` /
+  `→` still move the cursor while writing.
+
+### Fixed - mute labels keep up with the phone (#14)
+
+- Muting or unmuting a chat on the phone sends no message, so the `[muted]` tag and the side pane's
+  "notifications" row only changed when a message arrived. WaTUI now reloads the chat list every
+  30 seconds while no messages arrive, and a timed mute's labels end on time. Notifications already
+  followed mutes at once; tests now cover unmuting, muting again and a timed mute ending.
+- With a watbridge that doesn't report mutes (before this release), the "notifications" row says
+  `on (watbridge too old to report mutes)` instead of a plain `on`.
+- The bridge logs each mute and unmute made on the phone (`Chat … muted on your phone until …`), and
+  `/api/chats` always sends `muted`, `false` included, so clients can tell it reports mutes.
+
 ### Added - notifications follow your phone's mutes
 
 - Chats muted on your phone (8 hours, a week or always) no longer play a sound or show a desktop

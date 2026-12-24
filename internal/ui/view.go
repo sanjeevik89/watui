@@ -465,18 +465,33 @@ func chatPhone(c types.Contact) string {
 }
 
 // notificationLabel says whether WaTUI notifies for a chat, following your phone.
-func notificationLabel(c types.Contact) string {
+func notificationLabel(c types.Contact, now time.Time) string {
 	switch {
 	case isStatusChat(c.JID):
 		return "off (status updates)"
 	case isChannelChat(c.JID):
 		return "off (channel posts)"
-	case !c.Muted:
+	case !mutedAt(c, now):
 		return "on"
 	case c.MutedUntil.IsZero():
 		return "muted on your phone (always)"
 	}
 	return "muted on your phone until " + formatTime(c.MutedUntil)
+}
+
+// mutedAt reports whether the chat is muted at now: a timed mute ends on time,
+// even before the next chat list reload says so.
+func mutedAt(c types.Contact, now time.Time) bool {
+	return c.Muted && (c.MutedUntil.IsZero() || c.MutedUntil.After(now))
+}
+
+// notificationState is the side panes' notifications row. A watbridge older
+// than WaTUI doesn't report mutes, so "on" would only be a guess: say so.
+func (m Model) notificationState(c types.Contact) string {
+	if m.live && !c.MuteKnown && !isUpdatesChat(c.JID) {
+		return "on (watbridge too old to report mutes)"
+	}
+	return notificationLabel(c, time.Now())
 }
 
 // chatName is the open chat's display name.
@@ -755,9 +770,16 @@ func (m Model) keyHints() []keyHint {
 	case m.mode == "input":
 		return []keyHint{{"Enter", "Send"}, {"Esc", "clr quote / back"}, {"↑↓", "Quote"},
 			{"Ctrl+K", "Search"}, {"Ctrl+O", "Open"}}
+	case m.activeChat != "" && m.previewFocus:
+		hints := []keyHint{{"←", "Chats"}, {"↑↓", "Messages"}, {"d", "Download"}, {"?", "Help"}}
+		if readOnlyNote(m.activeChat) == "" {
+			hints = append(hints, keyHint{"Tab", "Reply"})
+		}
+		return append(hints, keyHint{"Space/b", "Scroll"}, keyHint{"Ctrl+O", "Open"}, keyHint{"Esc", "Back"},
+			keyHint{"/", "Search"}, keyHint{"q", "Quit"})
 	case m.activeChat != "":
 		return []keyHint{{"Tab", "Write"}, {"↑↓", "Chats"}, {"Space/b", "Scroll"}, {"?", "Help"},
-			{"K/J", "Quote"}, {"d", "Download"}, {"/", "Search"}, {"t", "Colours"}, {"q", "Quit"}}
+			{"→", "Messages"}, {"K/J", "Quote"}, {"d", "Download"}, {"/", "Search"}, {"t", "Colours"}, {"q", "Quit"}}
 	}
 	return []keyHint{{"↑↓", "Move"}, {"Enter", "Open"}, {"/", "Search"}, {"t", "Colours"}, {"?", "Help"},
 		{"1-4", "filter"}, {"u", "Unread"}, {"o", "sort"}, {"r", "Refresh"}, {"n/p", "Page"}, {"q", "Quit"}}
@@ -833,7 +855,7 @@ func (m Model) renderChatList(d layoutDims) string {
 	for i := start; i < end; i++ {
 		body = append(body, m.renderChatItem(visible[i], inner, i == m.sidebar.selectedIdx)...)
 	}
-	return box(paneLabel("chats"), m.mode != "input", d.listW, d.middleH, body)
+	return box(paneLabel("chats"), m.mode != "input" && !m.previewFocus, d.listW, d.middleH, body)
 }
 
 // renderChatItem is wa-tui's two-line list item: "Name [3] [dm] 16:21", then
@@ -844,7 +866,7 @@ func (m Model) renderChatItem(c types.Contact, inner int, selected bool) []strin
 		tail = append(tail, seg{fmt.Sprintf(" [%d]", c.Unread), st.unread})
 	}
 	tail = append(tail, seg{" [" + kindTag(c) + "]", st.dim})
-	if c.Muted {
+	if mutedAt(c, time.Now()) {
 		tail = append(tail, seg{" [muted]", st.dim})
 	}
 	if t := stamp(c.LastMessageTime); t != "" {
@@ -917,10 +939,14 @@ func (m Model) renderPreview(d layoutDims) string {
 		st.dim.Render(fit(SanitizeLine(m.chatName(m.activeChat)), inner)),
 		joinLR(st.dim.Render(chatKind(c)+" · "+stamp(c.LastMessageTime)), more, inner))
 	body = append(body, m.transcript(d)...)
-	if bar, ok := m.replyBar("K/J", inner); ok {
+	keys := "K/J"
+	if m.previewFocus {
+		keys = "↑↓"
+	}
+	if bar, ok := m.replyBar(keys, inner); ok {
 		body = append(body, bar)
 	}
-	return box(paneLabel("preview"), false, d.centerW, d.middleH, body)
+	return box(paneLabel("preview"), m.previewFocus, d.centerW, d.middleH, body)
 }
 
 func (m Model) renderThread(d layoutDims) string {
@@ -971,7 +997,7 @@ func (m Model) renderMeta(d layoutDims) string {
 		rows = append(rows, []seg{title("phone"), plain(phone)})
 	}
 	rows = append(rows,
-		[]seg{title("notifications"), plain(notificationLabel(c))},
+		[]seg{title("notifications"), plain(m.notificationState(c))},
 		[]seg{title("unread"), plain(fmt.Sprint(c.Unread))},
 		[]seg{title("last activity"), plain(stamp(c.LastMessageTime))},
 		[]seg{title("actions"), plain("Enter open chat"), plain("↑↓ / j k move"), plain("/ search · t colours"),
@@ -997,7 +1023,7 @@ func (m Model) renderChatInfo(d layoutDims) string {
 		rows = append(rows, []seg{title("phone"), plain(phone)})
 	}
 	body := infoLines(inner, append(rows,
-		[]seg{title("notifications"), plain(notificationLabel(c))},
+		[]seg{title("notifications"), plain(m.notificationState(c))},
 		[]seg{title("reply target"), plain(target)},
 		[]seg{title("your messages"), plain("✓ sent · ✓✓ delivered")},
 		[]seg{title("actions"), plain("Esc clear quote / back"), plain("Enter send"), plain("↑↓ move quote"),
@@ -1032,7 +1058,7 @@ func (m Model) finderEntry(it finderItem, selected bool, width int) string {
 			nameStyle = st.selected
 		}
 		segs = []seg{{"  ", st.text}, {SanitizeLine(it.label), nameStyle}, {" " + kind, st.dim}}
-		if c.Muted {
+		if mutedAt(c, time.Now()) {
 			segs = append(segs, seg{" muted", st.dim})
 		}
 		if c.Unread > 0 {
@@ -1153,7 +1179,8 @@ var helpSections = []struct {
 }{
 	{"Chats", []keyHint{{"↑ ↓  k j", "previous / next chat"}, {"n / p", "next / previous page"},
 		{"1 2 3 4", "all, dm, grp, updates"}, {"u", "unread only"}, {"o", "sort order"}, {"r", "reload"}}},
-	{"Conversation", []keyHint{{"tab  enter", "write a message"}, {"space / b", "page down / up"},
+	{"Conversation", []keyHint{{"tab  enter", "write a message"}, {"→ then ↑ ↓", "pick a message (← back)"},
+		{"space / b", "page down / up"},
 		{"ctrl+d / u", "half page down / up"}, {"g / G", "oldest / newest"},
 		{"K / J", "choose what to reply to"}, {"d", "download media"}, {"ctrl+o", "open the download"}}},
 	{"General", []keyHint{{"/", "search"}, {"t", "theme"}, {"?", "this help"}, {"q", "quit"},

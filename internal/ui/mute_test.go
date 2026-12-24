@@ -1,10 +1,13 @@
 package ui
 
 import (
+	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/sanjeevik89/watui/internal/mockbridge"
 	"github.com/sanjeevik89/watui/pkg/types"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -32,14 +35,53 @@ func TestSplitUpdatesFollowsThePhonesMutes(t *testing.T) {
 }
 
 func TestNotificationLabel(t *testing.T) {
-	soon := time.Now().Add(3 * time.Hour)
-	assert.Equal(t, "on", notificationLabel(types.Contact{JID: "a@s.whatsapp.net"}))
-	assert.Equal(t, "muted on your phone (always)", notificationLabel(types.Contact{JID: "g@g.us", Muted: true}))
+	now := time.Now()
+	soon := now.Add(3 * time.Hour)
+	assert.Equal(t, "on", notificationLabel(types.Contact{JID: "a@s.whatsapp.net"}, now))
+	assert.Equal(t, "muted on your phone (always)", notificationLabel(types.Contact{JID: "g@g.us", Muted: true}, now))
 	assert.Equal(t, "muted on your phone until "+formatTime(soon),
-		notificationLabel(types.Contact{JID: "g@g.us", Muted: true, MutedUntil: soon}))
-	assert.Equal(t, "off (status updates)", notificationLabel(types.Contact{JID: statusChatJID}))
-	assert.Equal(t, "off (channel posts)", notificationLabel(types.Contact{JID: "120363000000000098@newsletter"}))
+		notificationLabel(types.Contact{JID: "g@g.us", Muted: true, MutedUntil: soon}, now))
+	assert.Equal(t, "on", notificationLabel(types.Contact{JID: "g@g.us", Muted: true, MutedUntil: soon}, soon),
+		"a timed mute ends on time")
+	assert.Equal(t, "off (status updates)", notificationLabel(types.Contact{JID: statusChatJID}, now))
+	assert.Equal(t, "off (channel posts)", notificationLabel(types.Contact{JID: "120363000000000098@newsletter"}, now))
 }
+
+// An older watbridge sends no mute at all: the side panes don't pretend to know.
+func TestNotificationStateWithAnOlderBridge(t *testing.T) {
+	m := Model{live: true}
+	assert.Equal(t, "on (watbridge too old to report mutes)", m.notificationState(types.Contact{JID: "a@s.whatsapp.net"}))
+	assert.Equal(t, "on", m.notificationState(types.Contact{JID: "a@s.whatsapp.net", MuteKnown: true}))
+	assert.Equal(t, "off (status updates)", m.notificationState(types.Contact{JID: statusChatJID}))
+	m.live = false
+	assert.Equal(t, "on", m.notificationState(types.Contact{JID: "a@s.whatsapp.net"}), "sample data")
+}
+
+// stubNotify records sounds and desktop notifications instead of making them.
+func stubNotify(t *testing.T) (sounds *int, toasts *[]string) {
+	sounds, toasts = new(int), new([]string)
+	origSound, origDesktop := notifySound, notifyDesktop
+	t.Cleanup(func() { notifySound, notifyDesktop = origSound, origDesktop })
+	notifySound = func() { *sounds++ }
+	notifyDesktop = func(title, subtitle, body string) bool {
+		*toasts = append(*toasts, title+": "+body)
+		return true
+	}
+	return sounds, toasts
+}
+
+// fakeClock is the mock bridge's clock in tests that move time on. The harness
+// calls the bridge from several goroutines, so it is atomic.
+type fakeClock struct{ ns atomic.Int64 }
+
+func newFakeClock(t time.Time) *fakeClock {
+	c := &fakeClock{}
+	c.ns.Store(t.UnixNano())
+	return c
+}
+
+func (c *fakeClock) Now() time.Time      { return time.Unix(0, c.ns.Load()) }
+func (c *fakeClock) Add(d time.Duration) { c.ns.Add(int64(d)) }
 
 // jidNamed is the JID of the chat with the given name.
 func (h *harness) jidNamed(name string) string {
@@ -64,15 +106,7 @@ func lineWith(screen, s string) string {
 }
 
 func TestNoNotificationForChatsMutedOnThePhone(t *testing.T) {
-	var sounds int
-	var toasts []string
-	origSound, origDesktop := notifySound, notifyDesktop
-	t.Cleanup(func() { notifySound, notifyDesktop = origSound, origDesktop })
-	notifySound = func() { sounds++ }
-	notifyDesktop = func(title, subtitle, body string) bool {
-		toasts = append(toasts, title+": "+body)
-		return true
-	}
+	soundsP, toastsP := stubNotify(t)
 
 	h := newHarness(t, 140, 40)
 	hikers := h.jidNamed("Weekend Hikers") // muted always
@@ -91,6 +125,7 @@ func TestNoNotificationForChatsMutedOnThePhone(t *testing.T) {
 	h.bridge.Inject(family, "919000000001", "Dinner at 7?")
 	h.run(h.m.pollUpdatesCmd(h.m.updateCursor, 0))
 
+	sounds, toasts := *soundsP, *toastsP
 	assert.Equal(t, 1, sounds, "one sound, for the chat that isn't muted")
 	require.Len(t, toasts, 1)
 	assert.Equal(t, "Family: Dinner at 7?", toasts[0])
@@ -113,5 +148,85 @@ func TestTheSidePaneSaysAChatIsMuted(t *testing.T) {
 	h.keys("esc")
 	screen := h.screen()
 	assert.NotContains(t, screen, "muted on your phone")
-	assert.Contains(t, lineWith(screen, "notifications"), "notifications")
+	assert.Contains(t, screen, "notifications")
+	assert.NotContains(t, screen, "too old", "the mock reports mutes like a current watbridge")
+}
+
+// Unmuting (or muting) on the phone takes effect without restarting anything:
+// notifications follow it at once, and the labels within chatsRefresh.
+func TestUnmutingOnThePhoneBringsNotificationsBack(t *testing.T) {
+	sounds, toasts := stubNotify(t)
+	h := newHarness(t, 140, 40)
+	hikers := h.jidNamed("Weekend Hikers") // muted always
+	h.run(h.m.pollUpdatesCmd(-1, 0))
+
+	// The unmute alone sends no message: the next reload of the chat list shows it
+	h.bridge.SetMute(hikers, 0)
+	h.run(h.m.pollUpdatesCmd(h.m.updateCursor, 0))
+	assert.True(t, h.m.contacts[hikers].Muted, "the list isn't reloaded on every poll")
+	h.m.chatsAsked = time.Now().Add(-chatsRefresh)
+	h.run(h.m.pollUpdatesCmd(h.m.updateCursor, 0))
+	assert.False(t, h.m.contacts[hikers].Muted, "an idle poll reloads it after chatsRefresh")
+	assert.NotContains(t, lineWith(h.screen(), "Weekend Hikers"), "[muted]")
+
+	h.bridge.Inject(hikers, "4915550100303", "Trail is open again")
+	h.run(h.m.pollUpdatesCmd(h.m.updateCursor, 0))
+	assert.Equal(t, 1, *sounds, "notifies again")
+	require.Len(t, *toasts, 1)
+	assert.Contains(t, (*toasts)[0], "Trail is open again")
+
+	// Muting again is just as live, even before the list reloads
+	h.bridge.SetMute(hikers, -1)
+	h.bridge.Inject(hikers, "4915550100303", "Bring water")
+	h.run(h.m.pollUpdatesCmd(h.m.updateCursor, 0))
+	assert.Equal(t, 1, *sounds, "muted again: no sound")
+	assert.Len(t, *toasts, 1)
+	assert.True(t, h.m.contacts[hikers].Muted, "the message reloaded the list")
+}
+
+// A timed mute ends on time: the bridge stops reporting it, and the labels drop
+// it even before the next reload.
+func TestATimedMuteEndsOnTime(t *testing.T) {
+	sounds, toasts := stubNotify(t)
+	clock := newFakeClock(time.Now())
+	bridge := mockbridge.New(mockbridge.Options{MediaDir: t.TempDir(), Now: clock.Now})
+	srv := httptest.NewServer(bridge.Handler())
+	t.Cleanup(srv.Close)
+	h := newHarnessAt(t, 140, 40, srv.URL, bridge)
+	books := h.jidNamed("Book Club") // muted for 8 hours
+	h.run(h.m.pollUpdatesCmd(-1, 0))
+
+	clock.Add(8*time.Hour - time.Minute)
+	bridge.Inject(books, "819012345678", "Still on for tonight?")
+	h.run(h.m.pollUpdatesCmd(h.m.updateCursor, 0))
+	assert.Equal(t, 0, *sounds, "a minute before the end: still muted")
+
+	clock.Add(2 * time.Minute)
+	bridge.Inject(books, "819012345678", "Chapter 4 tonight")
+	h.run(h.m.pollUpdatesCmd(h.m.updateCursor, 0))
+	assert.Equal(t, 1, *sounds, "the mute has ended")
+	require.Len(t, *toasts, 1)
+	assert.Contains(t, (*toasts)[0], "Chapter 4 tonight")
+	assert.False(t, h.m.contacts[books].Muted)
+	assert.NotContains(t, lineWith(h.screen(), "Book Club"), "[muted]")
+}
+
+func TestMuteLabelsEndWithTheMute(t *testing.T) {
+	h := newHarness(t, 140, 40)
+	books := h.jidNamed("Book Club")
+	require.Contains(t, lineWith(h.screen(), "Book Club"), "[muted]")
+
+	// Seen from the TUI's clock: the mute has ended, the list hasn't reloaded yet
+	var contacts []types.Contact
+	for _, c := range h.m.sidebar.contacts {
+		if c.JID == books {
+			c.MutedUntil = time.Now().Add(-time.Second)
+		}
+		contacts = append(contacts, c)
+	}
+	h.m.setContacts(contacts)
+	assert.NotContains(t, lineWith(h.screen(), "Book Club"), "[muted]")
+	h.open("Book Club")
+	h.keys("esc")
+	assert.NotContains(t, h.screen(), "muted on your phone")
 }

@@ -256,8 +256,9 @@ type ChatInfo struct {
 	// Phone is the +E.164 number of a direct chat, when the bridge knows it (optional)
 	Phone string `json:"phone,omitempty"`
 	// Muted is true while the chat is muted on your phone; MutedUntil is when that
-	// ends (Unix seconds), or -1 for "always" (optional)
-	Muted      bool  `json:"muted,omitempty"`
+	// ends (Unix seconds), or -1 for "always". Older bridges send no muted field
+	// at all, which leaves Muted nil.
+	Muted      *bool `json:"muted,omitempty"`
 	MutedUntil int64 `json:"muted_until,omitempty"`
 }
 
@@ -329,8 +330,9 @@ func (bc *BridgeClient) GetContactsFromDatabase() ([]types.Contact, error) {
 			LastMessageTime: lastAt,
 			Unread:          chat.Unread,
 			Phone:           chat.Phone,
-			Muted:           chat.Muted,
+			Muted:           chat.Muted != nil && *chat.Muted,
 			MutedUntil:      muteEnd(chat.MutedUntil),
+			MuteKnown:       chat.Muted != nil,
 		})
 	}
 

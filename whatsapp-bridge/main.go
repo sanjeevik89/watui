@@ -578,8 +578,9 @@ type ChatInfo struct {
 	// Phone is the +E.164 number of a direct chat when known (also for @lid chats)
 	Phone string `json:"phone,omitempty"`
 	// Muted is true while the chat is muted on your phone. MutedUntil is when the
-	// mute ends (Unix seconds), or -1 when it is muted "always".
-	Muted      bool  `json:"muted,omitempty"`
+	// mute ends (Unix seconds), or -1 when it is muted "always". Muted is always
+	// sent, so WaTUI can tell "not muted" from a bridge that doesn't know.
+	Muted      bool  `json:"muted"`
 	MutedUntil int64 `json:"muted_until,omitempty"`
 }
 
@@ -909,6 +910,12 @@ func main() {
 
 		case *events.NewsletterJoin:
 			setChatTitle(messageStore, v.ID, v.ThreadMeta.Name.Text)
+
+		case *events.Mute:
+			// A full sync replays every chat's mute; log only changes made now
+			if !v.FromFullSync {
+				logger.Infof("%s", describeMute(v))
+			}
 
 		case *events.Receipt:
 			// The chat was read on another of our devices: clear its unread counter
