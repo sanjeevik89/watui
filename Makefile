@@ -1,4 +1,4 @@
-.PHONY: build build-linux build-linux-arm build-darwin build-windows clean run test lint help
+.PHONY: build build-linux build-linux-arm build-darwin build-windows clean run mock demo test lint help
 
 # Release-style flags: reproducible paths, no debug info
 RELEASE_FLAGS := -trimpath -ldflags="-s -w"
@@ -15,6 +15,8 @@ help:
 	@echo "  make build-darwin    Build for macOS"
 	@echo "  make build-windows   Build for Windows"
 	@echo "  make run             Run the application (bridge mode)"
+	@echo "  make mock            Start a mock bridge with demo chats on :8080 (no WhatsApp needed)"
+	@echo "  make demo            Run WaTUI against a mock bridge on :8089 (stops it on exit)"
 	@echo "  make test            Run tests"
 	@echo "  make clean           Remove built binaries"
 	@echo "  make lint            Run linter"
@@ -70,6 +72,14 @@ build-windows:
 
 run: build
 	@WATUI_BRIDGE_URL=http://localhost:8080 ./watui
+
+mock:
+	@go run ./cmd/mock-bridge
+
+demo: build
+	@CGO_ENABLED=0 go build -o bin/mock-bridge ./cmd/mock-bridge
+	@./bin/mock-bridge -addr 127.0.0.1:8089 > /dev/null & pid=$$!; \
+		sleep 0.5; WATUI_BRIDGE_URL=http://127.0.0.1:8089 ./watui; kill $$pid
 
 test:
 	@echo "Running tests..."
