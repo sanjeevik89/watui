@@ -130,12 +130,15 @@ func (h *harness) open(name string) {
 
 func (h *harness) view() string { return h.m.View() }
 
+// screen is the visible text of the frame: no colours and no cursor anchors.
+func (h *harness) screen() string { return ansi.Strip(h.m.View()) }
+
 func TestMockBridgeStartsLiveAndConnected(t *testing.T) {
 	h := newHarness(t, 120, 34)
 	assert.Equal(t, "chat", h.m.mode)
 	assert.True(t, h.m.live)
 	assert.True(t, h.m.connected)
-	view := h.view()
+	view := h.screen()
 	assert.Contains(t, view, "● connected")
 	assert.Contains(t, view, "Platform Team")
 	assert.Contains(t, view, "Unread: 8")
@@ -169,7 +172,7 @@ func TestMockBridgeConversationFlow(t *testing.T) {
 
 	time.Sleep(60 * time.Millisecond) // let the auto-reply land
 	h.run(h.m.pollUpdatesCmd(h.m.updateCursor, 0))
-	assert.Contains(t, h.view(), "Got it 👍")
+	assert.Contains(t, h.screen(), "Got it 👍")
 }
 
 func TestMockBridgeLiveMessageInAnotherChat(t *testing.T) {

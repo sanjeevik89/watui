@@ -4,6 +4,8 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/charmbracelet/x/ansi"
+
 	"github.com/sanjeevik89/watui/pkg/types"
 )
 
@@ -84,16 +86,41 @@ func MessageBody(msg types.Message) string {
 	return "—"
 }
 
-// SanitizeLine strips zero-width and bidi control characters that cause terminal
-// rendering artefacts, and flattens newlines so a message stays one logical line.
+// SanitizeLine makes s safe to draw on one terminal line: see cleanText.
+// Newlines, carriage returns and tabs become spaces.
 func SanitizeLine(s string) string {
+	return cleanText(s, false)
+}
+
+// cleanText makes chat text safe to draw in a terminal. It removes escape
+// sequences, control characters and invisible format characters (zero-width
+// spaces and joiners, bidi marks and overrides, soft hyphens), which either
+// reach the terminal raw or reorder and hide text. It also drops the emoji
+// modifiers that terminals disagree about: variation selectors, skin tones,
+// keycap marks and tag characters. Per-code-point terminals (ChromeOS
+// Terminal, xterm.js) draw "👍🏽" four cells wide where the layout counted two,
+// which wrapped the line and garbled the screen. The emoji themselves stay.
+// keepNewlines keeps '\n' (and drops '\r') for multi-line message bodies.
+func cleanText(s string, keepNewlines bool) string {
+	s = ansi.Strip(s)
 	var b strings.Builder
+	b.Grow(len(s))
 	for _, r := range s {
 		switch {
-		case r >= 0x200B && r <= 0x200F, r >= 0x2028 && r <= 0x202F, r == 0xFEFF, r == 0x00AD:
-			continue
+		case r == '\n' && keepNewlines:
+			b.WriteRune('\n')
+		case r == '\r' && keepNewlines:
 		case r == '\n' || r == '\r' || r == '\t':
 			b.WriteRune(' ')
+		case r < 0x20, r >= 0x7f && r <= 0x9f: // C0, DEL, C1 controls
+		case r == 0x00ad, r == 0x061c, r == 0x180e, r == 0xfeff, // soft hyphen, ALM, MVS, BOM
+			r >= 0x200b && r <= 0x200f, // zero-width space, (non-)joiner, LRM, RLM
+			r >= 0x2028 && r <= 0x202e, // separators, bidi embeddings and overrides
+			r >= 0x2060 && r <= 0x206f, // word joiner, invisible operators, bidi isolates
+			r >= 0xfff9 && r <= 0xfffb: // interlinear annotations
+		case r >= 0xfe00 && r <= 0xfe0f, r >= 0xe0100 && r <= 0xe01ef: // variation selectors
+		case r >= 0x1f3fb && r <= 0x1f3ff: // emoji skin-tone modifiers
+		case r == 0x20e3, r >= 0xe0000 && r <= 0xe007f: // keycap mark, tag characters
 		default:
 			b.WriteRune(r)
 		}

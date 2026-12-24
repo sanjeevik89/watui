@@ -45,6 +45,9 @@ type layoutDims struct {
 }
 
 // size is the terminal size, with a sane default before the first resize event.
+// size is the area the layout draws in. The terminal's last column stays empty:
+// a character there leaves the cursor in the last cell, where Bubble Tea's
+// erase-to-end-of-line would wipe the right border.
 func (m Model) size() (int, int) {
 	w, h := m.width, m.height
 	if w <= 0 {
@@ -53,7 +56,7 @@ func (m Model) size() (int, int) {
 	if h <= 0 {
 		h = 24
 	}
-	return w, h
+	return max(1, w-1), h
 }
 
 // columns splits the width like wa-tui: chats 31% (at least 30), meta 24% (at
@@ -139,25 +142,25 @@ func spaces(n int) string {
 	return strings.Repeat(" ", n)
 }
 
-func fit(s string, width int) string { return ansi.Truncate(s, max(0, width), "…") }
+func fit(s string, width int) string { return cutCells(s, max(0, width), "…") }
 
 // pad cuts s to width cells and fills it up with spaces.
 func pad(s string, width int) string {
-	s = ansi.Truncate(s, max(0, width), "")
-	return s + spaces(width-ansi.StringWidth(s))
+	s = cutCells(s, max(0, width), "")
+	return s + spaces(width-cellWidth(s))
 }
 
 // joinLR lays out left and right on one line of exactly width cells. Left is
 // cut first when space runs short.
 func joinLR(left, right string, width int) string {
-	lw, rw := ansi.StringWidth(left), ansi.StringWidth(right)
+	lw, rw := cellWidth(left), cellWidth(right)
 	if lw+rw+1 > width {
 		avail := width - rw - 1
 		if avail < 1 {
 			right, rw, avail = "", 0, width
 		}
-		left = ansi.Truncate(left, avail, "…")
-		lw = ansi.StringWidth(left)
+		left = cutCells(left, avail, "…")
+		lw = cellWidth(left)
 	}
 	return left + spaces(width-lw-rw) + right
 }
@@ -226,7 +229,7 @@ func underlined(segs []seg) []seg {
 func segsWidth(segs []seg) int {
 	w := 0
 	for _, s := range segs {
-		w += ansi.StringWidth(s.s)
+		w += cellWidth(s.s)
 	}
 	return w
 }
@@ -255,6 +258,7 @@ func wrapSegs(segs []seg, width, indent int) []string {
 	}
 	var toks []tok
 	for i, sg := range segs {
+		sg.s = cleanText(sg.s, true) // every name, message and quote is drawn through here
 		var cur []rune
 		curSpace := false
 		flush := func() {
@@ -307,7 +311,7 @@ func wrapSegs(segs []seg, width, indent int) []string {
 			emit()
 			continue
 		}
-		w := ansi.StringWidth(t.s)
+		w := cellWidth(t.s)
 		if t.space && lineW == 0 && len(lines) > 0 {
 			continue // no leading spaces on wrapped lines
 		}
@@ -328,7 +332,7 @@ func wrapSegs(segs []seg, width, indent int) []string {
 		var part []rune
 		partW := 0
 		for _, r := range t.s {
-			rw := ansi.StringWidth(string(r))
+			rw := cellWidth(string(r))
 			if lineW+partW+rw > limit && (lineW > 0 || partW > 0) {
 				line = append(line, tok{s: string(part), owner: t.owner})
 				emit()
@@ -362,9 +366,9 @@ func box(title string, active bool, w, h int, body []string) string {
 func boxStyled(title string, edge lipgloss.Style, w, h int, body []string) string {
 	w, h = max(4, w), max(2, h)
 	inner := w - 2
-	title = ansi.Truncate(title, max(0, inner-1), "")
+	title = cutCells(title, max(0, inner-1), "")
 	lines := make([]string, 0, h)
-	lines = append(lines, edge.Render("┌─")+title+edge.Render(strings.Repeat("─", max(0, inner-1-ansi.StringWidth(title)))+"┐"))
+	lines = append(lines, edge.Render("┌─")+title+edge.Render(strings.Repeat("─", max(0, inner-1-cellWidth(title)))+"┐"))
 	side := edge.Render("│")
 	for i := 0; i < h-2; i++ {
 		l := ""
@@ -600,8 +604,32 @@ func (m Model) View() string {
 	}
 
 	frame := m.renderHeader(d) + "\n" + middle + "\n" + m.renderFooter(d)
-	return lipgloss.NewStyle().MaxWidth(d.width).MaxHeight(d.height).Render(frame)
+	return anchorFrame(clampFrame(frame, d.width, d.height))
 }
+
+// clampFrame cuts the frame to width × height cells, measuring each code point
+// the way ChromeOS Terminal and xterm.js do. A line that is even one cell too
+// wide wraps in the terminal and shifts every row below it, so this is the last
+// guard against a garbled screen.
+func clampFrame(frame string, width, height int) string {
+	lines := strings.Split(frame, "\n")
+	if len(lines) > height {
+		lines = lines[:height]
+	}
+	for i, l := range lines {
+		if cellWidth(l) > width {
+			if onClamp != nil {
+				onClamp(l)
+			}
+			lines[i] = cutCells(l, width, "")
+		}
+	}
+	return strings.Join(lines, "\n")
+}
+
+// onClamp, when set (by tests), sees every line clampFrame had to cut: the
+// layout itself should never produce one.
+var onClamp func(line string)
 
 // overlay draws box centred over base (width × height cells), keeping base
 // visible around it. The box is opaque.
@@ -613,7 +641,7 @@ func overlay(base, box string, width, height int) string {
 	boxLines := strings.Split(box, "\n")
 	boxW := 0
 	for _, l := range boxLines {
-		boxW = max(boxW, ansi.StringWidth(l))
+		boxW = max(boxW, cellWidth(l))
 	}
 	boxW = min(boxW, width)
 	top := max(0, (height-len(boxLines))/2)
@@ -624,9 +652,9 @@ func overlay(base, box string, width, height int) string {
 			break
 		}
 		bl := baseLines[row]
-		before := ansi.Truncate(bl, left, "")
-		before += spaces(left - ansi.StringWidth(before))
-		baseLines[row] = before + pad(l, boxW) + ansi.TruncateLeft(bl, left+boxW, "")
+		before := cutCells(bl, left, "")
+		before += spaces(left - cellWidth(before))
+		baseLines[row] = before + pad(l, boxW) + cutCellsLeft(bl, left+boxW)
 	}
 	return strings.Join(baseLines, "\n")
 }
@@ -722,18 +750,18 @@ func (m Model) renderFooter(d layoutDims) string {
 	if m.picker.open && m.settingsPath != "" {
 		extra = "Saved: " + m.settingsPath
 	}
-	avail := d.width - ansi.StringWidth(left) - 1
+	avail := d.width - cellWidth(left) - 1
 	var parts []string
 	used := 0
 	for _, h := range m.keyHints() {
 		part := "[" + h.key + "]: " + h.label
-		w := ansi.StringWidth(part) + 3
+		w := cellWidth(part) + 3
 		if used+w > avail {
 			break
 		}
 		parts, used = append(parts, part), used+w
 	}
-	if extra != "" && used+ansi.StringWidth(extra)+3 <= avail {
+	if extra != "" && used+cellWidth(extra)+3 <= avail {
 		parts = append(parts, extra)
 	}
 	hints := st.footer.Render(" " + strings.Join(parts, " · "))
@@ -772,7 +800,7 @@ func (m Model) renderChatList(d layoutDims) string {
 	filter := fmt.Sprintf("filter: %s   sort: %s", strings.ToLower(m.listOpts.Filter.String()), sortID(m.listOpts.Sort))
 	pageText := fmt.Sprintf("page: %d/%d", page+1, totalPages)
 	line1, line2 := filter+"   "+pageText, fmt.Sprintf("%s   chats: %d", unread, len(visible))
-	if ansi.StringWidth(line1) > inner {
+	if cellWidth(line1) > inner {
 		line1, line2 = filter, pageText+"   "+unread
 	}
 	body := []string{st.dim.Render(fit(line1, inner)), st.dim.Render(fit(line2, inner))}
@@ -835,7 +863,7 @@ func (m Model) replyBar(keys string, width int) (string, bool) {
 	}
 	quote := " " + SanitizeLine(m.senderLabel(quoted)) + ": " + snippet(MessageBody(quoted), 48)
 	hint := "  Esc clear · " + keys
-	if room := width - 1 - ansi.StringWidth(hint); room >= 16 {
+	if room := width - 1 - cellWidth(hint); room >= 16 {
 		return st.accent.Render("↪") + st.text.Render(fit(quote, room)) + st.dim.Render(hint), true
 	}
 	return st.accent.Render("↪") + st.text.Render(fit(quote, width-1)), true
@@ -1070,7 +1098,7 @@ func (m Model) renderFinder(d layoutDims) string {
 	}
 
 	body := []string{
-		" " + st.accent.Render("> ") + ansi.Truncate(in.View(), contentW-2, ""),
+		" " + st.accent.Render("> ") + cutCells(in.View(), contentW-2, ""),
 		" " + st.dim.Render(strings.Repeat("─", contentW)),
 	}
 	for i := start; i < len(entries) && i < start+rows; i++ {
@@ -1128,11 +1156,11 @@ func (m Model) renderHelp(d layoutDims) string {
 		s := helpSections[i]
 		keyW := 0
 		for _, k := range s.keys {
-			keyW = max(keyW, ansi.StringWidth(k.key))
+			keyW = max(keyW, cellWidth(k.key))
 		}
 		rows := []string{st.bold.Render(s.title)}
 		for _, k := range s.keys {
-			rows = append(rows, st.accent.Render(k.key+spaces(keyW+3-ansi.StringWidth(k.key)))+st.text.Render(k.label))
+			rows = append(rows, st.accent.Render(k.key+spaces(keyW+3-cellWidth(k.key)))+st.text.Render(k.label))
 		}
 		return rows
 	}
@@ -1149,7 +1177,7 @@ func (m Model) renderHelp(d layoutDims) string {
 	width := func(lines []string) int {
 		w := 0
 		for _, l := range lines {
-			w = max(w, ansi.StringWidth(l))
+			w = max(w, cellWidth(l))
 		}
 		return w
 	}
@@ -1251,11 +1279,11 @@ func (m Model) renderLogin(d layoutDims) string {
 	// wa-tui's boot screen: logo, progress bar, spinner and step dots
 	logoW := 0
 	for _, l := range logoLines {
-		logoW = max(logoW, ansi.StringWidth(l))
+		logoW = max(logoW, cellWidth(l))
 	}
 	blockW := logoW + 6
 	center := func(s string) string {
-		gap := max(0, blockW-ansi.StringWidth(s))
+		gap := max(0, blockW-cellWidth(s))
 		return spaces(gap/2) + s + spaces(gap-gap/2)
 	}
 
@@ -1334,7 +1362,7 @@ func (m Model) renderQR(d layoutDims) string {
 	rightW := d.width - leftW - paneGap
 	var wrapped []string
 	for _, l := range stepsBody {
-		wrapped = append(wrapped, strings.Split(ansi.Wrap(l, leftW-2, ""), "\n")...)
+		wrapped = append(wrapped, strings.Split(ansi.WrapWc(l, leftW-2, ""), "\n")...)
 	}
 	steps := box(paneLabel("link_steps"), true, leftW, d.middleH, wrapped)
 	qrBody := strings.Split(lipgloss.Place(rightW-2, d.middleH-2, lipgloss.Center, lipgloss.Center, qr), "\n")

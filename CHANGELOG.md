@@ -20,6 +20,21 @@ All notable changes to this project will be documented in this file.
 - Palettes are foreground-only, like wa-tui's: Ocean (new default), Matrix, Amber, Nord, Paper, plus Midnight and
   WhatsApp dark; saved theme IDs still work
 
+### Fixed - garbled screen with emoji and non-Latin text
+
+- Moving through chats could garble the screen: terminals that size every code point on its own (ChromeOS
+  Terminal, xterm.js) drew `👍🏽`, flags, keycaps and Indic vowel signs wider than the layout counted, so the line
+  wrapped and every row below it moved down. Three layers now keep the screen intact on any terminal:
+  - Line wrap (DECAWM) is off while WaTUI runs, and the last column stays empty, so a row can't spill onto the next
+  - Text terminals disagree on is anchored: its cells are cleared first (ECH) and the cursor is moved to where the
+    layout says it ends (CHA), so borders and the next word land in the right column whatever width the terminal used
+  - The layout measures every code point (flag letters as two cells), the widest any terminal uses, and cuts with
+    the same measure; `x/ansi`'s `TruncateWc` counts clusters and disagreed with it
+- Chat text is cleaned before it is drawn: escape sequences, control characters (BEL, NUL, DEL, C1), bidi overrides
+  and isolates are removed instead of reaching the terminal, as are variation selectors, skin-tone modifiers, keycap
+  marks and tag characters (the emoji themselves stay). Group sender names, quotes and notification titles were not
+  cleaned before
+
 ### Fixed - contact names
 
 - Chats and group senders showed phone numbers (or LID digits) instead of names. The bridge now
