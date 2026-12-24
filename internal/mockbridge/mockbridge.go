@@ -45,6 +45,14 @@ type Chat struct {
 	Unread  int
 	// Members are the sender numbers that talk in a group (for chatter).
 	Members []string
+	// MutedUntil mutes the chat as if on your phone: Unix seconds, -1 for
+	// "always", 0 for not muted.
+	MutedUntil int64
+}
+
+// muted reports whether the chat is muted at now.
+func (c *Chat) muted(now time.Time) bool {
+	return c.MutedUntil < 0 || c.MutedUntil > now.Unix()
 }
 
 // Message is one stored message.
@@ -237,6 +245,9 @@ func (s *Server) handleChats(w http.ResponseWriter, r *http.Request) {
 	out := make([]whatsapp.ChatInfo, 0, len(s.chats))
 	for _, c := range s.chats {
 		info := whatsapp.ChatInfo{JID: c.JID, Name: c.Name, IsGroup: c.IsGroup, Unread: c.Unread}
+		if c.muted(time.Now()) {
+			info.Muted, info.MutedUntil = true, c.MutedUntil
+		}
 		if ms := s.msgs[c.JID]; len(ms) > 0 {
 			last := ms[len(ms)-1]
 			info.LastMsg = preview(last)
@@ -298,12 +309,15 @@ func (s *Server) handleUpdates(w http.ResponseWriter, r *http.Request) {
 			all = all[:100]
 			resp.Cursor = all[len(all)-1].seq
 		}
+		now := time.Now()
 		for _, m := range all {
-			name := ""
+			name, muted := "", false
 			if c, ok := s.chats[m.ChatJID]; ok {
-				name = c.Name
+				name, muted = c.Name, c.muted(now)
 			}
-			resp.Messages = append(resp.Messages, whatsapp.UpdateInfo{MessageInfo: info(m), ChatJID: m.ChatJID, ChatName: name})
+			resp.Messages = append(resp.Messages, whatsapp.UpdateInfo{
+				MessageInfo: info(m), ChatJID: m.ChatJID, ChatName: name, ChatMuted: muted,
+			})
 		}
 	}
 	writeJSON(w, http.StatusOK, resp)

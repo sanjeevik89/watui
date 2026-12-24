@@ -44,8 +44,9 @@ type Message struct {
 
 // Database handler for storing message history
 type MessageStore struct {
-	db    *sql.DB
-	names *NameResolver // resolves chat and sender names when they are read; may be nil
+	db       *sql.DB
+	names    *NameResolver      // resolves chat and sender names when they are read; may be nil
+	settings chatSettingsSource // chats muted on your phone; may be nil
 }
 
 // Initialize message store
@@ -576,6 +577,10 @@ type ChatInfo struct {
 	Presence        bool   `json:"presence"`
 	// Phone is the +E.164 number of a direct chat when known (also for @lid chats)
 	Phone string `json:"phone,omitempty"`
+	// Muted is true while the chat is muted on your phone. MutedUntil is when the
+	// mute ends (Unix seconds), or -1 when it is muted "always".
+	Muted      bool  `json:"muted,omitempty"`
+	MutedUntil int64 `json:"muted_until,omitempty"`
 }
 
 // ChatsListResponse represents the response for the chats list API
@@ -855,7 +860,10 @@ func main() {
 
 	// Names are resolved from whatsmeow's contact store when chats are read, and the
 	// stored ones refreshed shortly after contacts or push names change
-	messageStore.names = newNameResolver(deviceContacts{device: func() *store.Device { return client.Store }})
+	device := deviceContacts{device: func() *store.Device { return client.Store }}
+	messageStore.names = newNameResolver(device)
+	// Mutes are read from whatsmeow's chat settings, kept in sync with your phone
+	messageStore.settings = device
 	nameRefresh := &debouncer{delay: 3 * time.Second, fn: func() { refreshNames(messageStore, logger) }}
 	var contactResync sync.Once
 

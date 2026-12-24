@@ -464,6 +464,21 @@ func chatPhone(c types.Contact) string {
 	return FormatPeerLabel(c.JID)
 }
 
+// notificationLabel says whether WaTUI notifies for a chat, following your phone.
+func notificationLabel(c types.Contact) string {
+	switch {
+	case isStatusChat(c.JID):
+		return "off (status updates)"
+	case isChannelChat(c.JID):
+		return "off (channel posts)"
+	case !c.Muted:
+		return "on"
+	case c.MutedUntil.IsZero():
+		return "muted on your phone (always)"
+	}
+	return "muted on your phone until " + formatTime(c.MutedUntil)
+}
+
 // chatName is the open chat's display name.
 func (m Model) chatName(jid string) string {
 	if c, ok := m.contacts[jid]; ok {
@@ -829,6 +844,9 @@ func (m Model) renderChatItem(c types.Contact, inner int, selected bool) []strin
 		tail = append(tail, seg{fmt.Sprintf(" [%d]", c.Unread), st.unread})
 	}
 	tail = append(tail, seg{" [" + kindTag(c) + "]", st.dim})
+	if c.Muted {
+		tail = append(tail, seg{" [muted]", st.dim})
+	}
 	if t := stamp(c.LastMessageTime); t != "" {
 		tail = append(tail, seg{" " + t, st.dim})
 	}
@@ -953,6 +971,7 @@ func (m Model) renderMeta(d layoutDims) string {
 		rows = append(rows, []seg{title("phone"), plain(phone)})
 	}
 	rows = append(rows,
+		[]seg{title("notifications"), plain(notificationLabel(c))},
 		[]seg{title("unread"), plain(fmt.Sprint(c.Unread))},
 		[]seg{title("last activity"), plain(stamp(c.LastMessageTime))},
 		[]seg{title("actions"), plain("Enter open chat"), plain("↑↓ / j k move"), plain("/ search · t colours"),
@@ -978,6 +997,7 @@ func (m Model) renderChatInfo(d layoutDims) string {
 		rows = append(rows, []seg{title("phone"), plain(phone)})
 	}
 	body := infoLines(inner, append(rows,
+		[]seg{title("notifications"), plain(notificationLabel(c))},
 		[]seg{title("reply target"), plain(target)},
 		[]seg{title("your messages"), plain("✓ sent · ✓✓ delivered")},
 		[]seg{title("actions"), plain("Esc clear quote / back"), plain("Enter send"), plain("↑↓ move quote"),
@@ -1012,6 +1032,9 @@ func (m Model) finderEntry(it finderItem, selected bool, width int) string {
 			nameStyle = st.selected
 		}
 		segs = []seg{{"  ", st.text}, {SanitizeLine(it.label), nameStyle}, {" " + kind, st.dim}}
+		if c.Muted {
+			segs = append(segs, seg{" muted", st.dim})
+		}
 		if c.Unread > 0 {
 			segs = append(segs, seg{fmt.Sprintf(" %d", c.Unread), st.unread})
 		}

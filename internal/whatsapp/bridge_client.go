@@ -255,6 +255,10 @@ type ChatInfo struct {
 	LastMessageTime int64 `json:"last_message_time"`
 	// Phone is the +E.164 number of a direct chat, when the bridge knows it (optional)
 	Phone string `json:"phone,omitempty"`
+	// Muted is true while the chat is muted on your phone; MutedUntil is when that
+	// ends (Unix seconds), or -1 for "always" (optional)
+	Muted      bool  `json:"muted,omitempty"`
+	MutedUntil int64 `json:"muted_until,omitempty"`
 }
 
 // MessagesResponse represents the response from messages endpoint
@@ -325,6 +329,8 @@ func (bc *BridgeClient) GetContactsFromDatabase() ([]types.Contact, error) {
 			LastMessageTime: lastAt,
 			Unread:          chat.Unread,
 			Phone:           chat.Phone,
+			Muted:           chat.Muted,
+			MutedUntil:      muteEnd(chat.MutedUntil),
 		})
 	}
 
@@ -502,11 +508,22 @@ func (bc *BridgeClient) postSend(req SendMessageRequest) (bool, string, error) {
 	return result.Success, result.Message, nil
 }
 
-// UpdateInfo is one message from the bridge's live update feed.
+// UpdateInfo is one message from the bridge's live update feed. ChatMuted is
+// true while the chat is muted on your phone (optional).
 type UpdateInfo struct {
 	MessageInfo
-	ChatJID  string `json:"chat_jid"`
-	ChatName string `json:"chat_name"`
+	ChatJID   string `json:"chat_jid"`
+	ChatName  string `json:"chat_name"`
+	ChatMuted bool   `json:"chat_muted,omitempty"`
+}
+
+// muteEnd turns the bridge's muted_until into a time: zero for "always" (-1)
+// or when it isn't given.
+func muteEnd(unix int64) time.Time {
+	if unix <= 0 {
+		return time.Time{}
+	}
+	return time.Unix(unix, 0)
 }
 
 // UpdatesResponse is the payload of GET /api/updates.
@@ -555,6 +572,7 @@ func (bc *BridgeClient) GetUpdates(after int64) (int64, []types.Message, error) 
 			Filename:   u.Filename,
 			QuotedText: u.QuotedText,
 			SenderName: u.SenderName,
+			ChatMuted:  u.ChatMuted,
 		})
 	}
 	return result.Cursor, messages, nil
