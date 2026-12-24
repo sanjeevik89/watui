@@ -92,6 +92,7 @@ func (store *MessageStore) ListChats(limit int) ([]ChatInfo, error) {
 	ctx := context.Background()
 	mutes := newMuteCache(store)
 	chats := []ChatInfo{}
+	var askAbout []types.JID // direct chats not known to be businesses
 	for rows.Next() {
 		var c ChatInfo
 		var last sql.NullTime
@@ -101,6 +102,11 @@ func (store *MessageStore) ListChats(limit int) ([]ChatInfo, error) {
 		c.Name = store.names.ChatName(ctx, c.JID, c.Name)
 		if jid, err := types.ParseJID(c.JID); err == nil && jid.Server != types.GroupServer {
 			c.Phone = store.names.Phone(ctx, jid)
+			if store.names.IsBusiness(ctx, jid) {
+				c.IsBusiness = true
+			} else if pn, ok := store.businessCandidate(ctx, jid); ok {
+				askAbout = append(askAbout, pn)
+			}
 		}
 		if until := mutes.until(ctx, c.JID); !until.IsZero() {
 			c.Muted, c.MutedUntil = true, muteEnd(until)
@@ -116,6 +122,7 @@ func (store *MessageStore) ListChats(limit int) ([]ChatInfo, error) {
 		return nil, err
 	}
 	rows.Close()
+	store.askAboutBusinesses(askAbout)
 
 	// Every status update is someone else's: say whose the latest one is
 	for i := range chats {

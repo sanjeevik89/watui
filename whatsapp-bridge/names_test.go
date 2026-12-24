@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -11,6 +12,7 @@ import (
 
 // fakeContacts stands in for whatsmeow's contact and LID stores.
 type fakeContacts struct {
+	mu       sync.Mutex // like whatsmeow's store, safe while a background lookup writes
 	contacts map[types.JID]types.ContactInfo
 	alt      map[types.JID]types.JID
 }
@@ -20,12 +22,16 @@ func newFakeContacts() *fakeContacts {
 }
 
 func (f *fakeContacts) GetContact(_ context.Context, jid types.JID) (types.ContactInfo, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	c, ok := f.contacts[jid]
 	c.Found = ok
 	return c, nil
 }
 
 func (f *fakeContacts) GetAltJID(_ context.Context, jid types.JID) (types.JID, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	return f.alt[jid], nil
 }
 

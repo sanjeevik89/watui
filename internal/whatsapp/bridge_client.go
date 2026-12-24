@@ -260,6 +260,9 @@ type ChatInfo struct {
 	// at all, which leaves Muted nil.
 	Muted      *bool `json:"muted,omitempty"`
 	MutedUntil int64 `json:"muted_until,omitempty"`
+	// IsBusiness marks a direct chat with a WhatsApp Business account (optional:
+	// older bridges don't send it, and their chats are listed as before)
+	IsBusiness bool `json:"is_business,omitempty"`
 }
 
 // MessagesResponse represents the response from messages endpoint
@@ -338,6 +341,7 @@ func (bc *BridgeClient) GetContactsFromDatabase() ([]types.Contact, error) {
 			Muted:           chat.Muted != nil && *chat.Muted,
 			MutedUntil:      muteEnd(chat.MutedUntil),
 			MuteKnown:       chat.Muted != nil,
+			IsBusiness:      chat.IsBusiness,
 		})
 	}
 

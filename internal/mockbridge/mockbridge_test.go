@@ -29,7 +29,7 @@ func TestChatsAreNewestFirstWithPreviewsAndUnread(t *testing.T) {
 	_, c := newClient(t, Options{})
 	chats, err := c.GetContactsFromDatabase()
 	require.NoError(t, err)
-	require.Len(t, chats, 17) // 9 direct, 1 unnamed direct, 5 groups, status, a channel
+	require.Len(t, chats, 19) // 9 direct, 1 unnamed direct, 5 groups, status, a channel, 2 businesses
 	for i := 1; i < len(chats); i++ {
 		assert.False(t, chats[i].LastMessageTime.After(chats[i-1].LastMessageTime), "chat %d is newer than chat %d", i, i-1)
 	}
@@ -42,6 +42,9 @@ func TestChatsAreNewestFirstWithPreviewsAndUnread(t *testing.T) {
 	assert.Equal(t, 5, platform.Unread)
 	assert.Equal(t, "Rollback done, graphs are back to normal ✅", platform.LastMsg)
 	assert.Equal(t, "", chats[byJID[dm(cold)]].Name, "the unknown number has no saved name")
+	assert.True(t, chats[byJID[dm(parcel)]].IsBusiness)
+	assert.True(t, chats[byJID[dm(bank)]].IsBusiness)
+	assert.False(t, chats[byJID[dm(priya)]].IsBusiness)
 }
 
 func TestMessagesCarryMediaQuotesAndOwnership(t *testing.T) {

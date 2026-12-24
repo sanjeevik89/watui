@@ -1528,7 +1528,11 @@ func (m *Model) jumpTo(item finderItem) tea.Cmd {
 	if indexOfJID(m.visibleChats(), item.chatJID) == -1 {
 		// Make the chat selectable again; "all" leaves out updates
 		m.listOpts.Filter = FilterAll
-		if isUpdatesChat(item.chatJID) {
+		c, ok := m.contacts[item.chatJID]
+		if !ok {
+			c = types.Contact{JID: item.chatJID}
+		}
+		if inUpdatesList(c) {
 			m.listOpts.Filter = FilterUpdates
 		}
 		m.listOpts.UnreadOnly = false
