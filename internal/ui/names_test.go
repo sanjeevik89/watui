@@ -51,3 +51,26 @@ func TestGroupSendersUseBridgeNames(t *testing.T) {
 	assert.Contains(t, view, "Priya Raman")
 	assert.NotContains(t, view, "+208123456789012")
 }
+
+// The side panes show a direct chat's number: the bridge's phone for a LID
+// chat, the JID's number otherwise, and nothing for groups.
+func TestSidePanesShowThePhoneNumber(t *testing.T) {
+	assert.Equal(t, "+15551234567", chatPhone(types.Contact{JID: "208123456789012@lid", Phone: "+15551234567"}))
+	assert.Equal(t, "+15550100101", chatPhone(types.Contact{JID: "15550100101@s.whatsapp.net"}))
+	assert.Equal(t, "", chatPhone(types.Contact{JID: "208123456789012@lid"}))
+	assert.Equal(t, "", chatPhone(types.Contact{JID: "120363@g.us", IsGroup: true, Phone: "+1"}))
+
+	m := readyModel(t, 140, 34)
+	lid := "208123456789012@lid"
+	m.setContacts(append(m.sidebar.contacts, types.Contact{JID: lid, Name: "Ana Souza", Phone: "+15551234567",
+		LastMessageTime: time.Now().Add(time.Hour)}))
+	m.reselect(lid)
+	view := m.View()
+	assert.Contains(t, view, "Ana Souza")
+	assert.Contains(t, view, "+15551234567", "meta pane shows the phone")
+	assert.NotContains(t, view, "+208123456789012")
+
+	m = press(m, "tab")
+	require.Equal(t, lid, m.activeChat)
+	assert.Contains(t, m.View(), "+15551234567", "chat info pane shows the phone")
+}

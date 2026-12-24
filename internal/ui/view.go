@@ -443,6 +443,19 @@ func (m Model) senderLabel(msg types.Message) string {
 	return m.peerName(msg.From)
 }
 
+// chatPhone is a direct chat's number as +E.164: the bridge's phone field,
+// which it also fills in for LID chats, else the number in the JID. Groups,
+// and LID chats with no known number, have none.
+func chatPhone(c types.Contact) string {
+	if c.IsGroup {
+		return ""
+	}
+	if p := strings.TrimSpace(c.Phone); p != "" {
+		return p
+	}
+	return FormatPeerLabel(c.JID)
+}
+
 // chatName is the open chat's display name.
 func (m Model) chatName(jid string) string {
 	if c, ok := m.contacts[jid]; ok {
@@ -911,15 +924,18 @@ func (m Model) renderMeta(d layoutDims) string {
 	if c.IsGroup {
 		kind = "group"
 	}
-	body := infoLines(inner,
-		[]seg{title("type"), plain(kind)},
+	rows := [][]seg{{title("type"), plain(kind)}}
+	if phone := chatPhone(c); phone != "" {
+		rows = append(rows, []seg{title("phone"), plain(phone)})
+	}
+	rows = append(rows,
 		[]seg{title("unread"), plain(fmt.Sprint(c.Unread))},
 		[]seg{title("last activity"), plain(stamp(c.LastMessageTime))},
 		[]seg{title("actions"), plain("Enter open chat"), plain("↑↓ / j k move"), plain("/ search · t colours"),
 			plain("r reload list"), plain("n/p page")},
 		[]seg{{"filters: 1 all · 2 direct · 3 groups · u unread", st.accent}},
 	)
-	return box(paneLabel("meta"), false, d.sideW, d.middleH, body)
+	return box(paneLabel("meta"), false, d.sideW, d.middleH, infoLines(inner, rows...))
 }
 
 func (m Model) renderChatInfo(d layoutDims) string {
@@ -936,15 +952,17 @@ func (m Model) renderChatInfo(d layoutDims) string {
 	if quoted, ok := m.replyTarget(); ok {
 		target = SanitizeLine(m.senderLabel(quoted)) + ": " + snippet(MessageBody(quoted), 48)
 	}
-	body := infoLines(inner,
-		[]seg{title("type"), plain(kind)},
-		[]seg{title("chat"), plain(SanitizeLine(m.chatName(m.activeChat)))},
+	rows := [][]seg{{title("type"), plain(kind)}, {title("chat"), plain(SanitizeLine(m.chatName(m.activeChat)))}}
+	if phone := chatPhone(c); phone != "" {
+		rows = append(rows, []seg{title("phone"), plain(phone)})
+	}
+	body := infoLines(inner, append(rows,
 		[]seg{title("reply target"), plain(target)},
 		[]seg{title("your messages"), plain("✓ sent · ✓✓ delivered")},
 		[]seg{title("actions"), plain("Esc clear quote / back"), plain("Enter send"), plain("↑↓ move quote"),
 			plain("Ctrl+K search"), plain("Ctrl+O open media")},
 		[]seg{{"Esc, then d: download media", st.accent}},
-	)
+	)...)
 	return box(paneLabel("chat info"), false, d.sideW, d.middleH, body)
 }
 
