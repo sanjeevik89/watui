@@ -777,9 +777,10 @@ func (m Model) handleUpdates(msg updatesMsg) (Model, tea.Cmd) {
 }
 
 // splitUpdates classifies new messages: whether the open chat changed (and got an
-// incoming message), and which messages deserve a notification — incoming, in
-// another chat, recent enough not to be a history-sync replay, and not a status
-// update or a channel post (those are never notified).
+// incoming message), and which messages deserve a notification. Like your phone,
+// that is an incoming message in another chat, unless the chat is muted on your
+// phone or it is a status update or a channel post (those are never notified);
+// and it must be recent enough not to be a history-sync replay.
 func splitUpdates(msgs []types.Message, activeChat string, now time.Time) (activeTouched, activeIncoming bool, toNotify []types.Message) {
 	for _, um := range msgs {
 		if SameChat(um.ChatJID, activeChat) {
@@ -789,7 +790,7 @@ func splitUpdates(msgs []types.Message, activeChat string, now time.Time) (activ
 			}
 			continue
 		}
-		if !um.IsOwn && !isUpdatesChat(um.ChatJID) && now.Sub(um.Timestamp) < notifyWindow {
+		if !um.IsOwn && !um.ChatMuted && !isUpdatesChat(um.ChatJID) && now.Sub(um.Timestamp) < notifyWindow {
 			toNotify = append(toNotify, um)
 		}
 	}

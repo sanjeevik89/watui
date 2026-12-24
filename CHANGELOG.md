@@ -4,6 +4,18 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Added - notifications follow your phone's mutes
+
+- Chats muted on your phone (8 hours, a week or always) no longer play a sound or show a desktop
+  notification in WaTUI. The mute comes from the chat settings WhatsApp syncs to linked devices,
+  so muting or unmuting on the phone applies here too, and a timed mute ends when it ends there.
+  Direct chats are checked under both their phone number and their LID.
+- Muted chats are marked `[muted]` in the chat list and in search, and the side pane's new
+  "notifications" row says whether a chat notifies, or until when it is muted ("off" for status
+  updates and channels, which never notify). Unread counts still go up.
+- API: `/api/chats` adds optional `muted` and `muted_until` (Unix seconds, -1 for always);
+  `/api/updates` messages add optional `chat_muted`. The mock bridge mutes two of its groups.
+
 ### Added - live date and time in the footer
 
 - The footer's key bar ends with the local date and time at the bottom right, `Fri 25 Dec 14:05`. It

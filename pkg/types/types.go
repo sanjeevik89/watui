@@ -20,6 +20,7 @@ type Message struct {
 	QuotedFrom string // Name of the quoted message's author ("" if unknown or yours)
 	QuotedOwn  bool   // The quoted message is yours
 	SenderName string // Author's name as resolved by the bridge ("" if unknown or own)
+	ChatMuted  bool   // The chat is muted on your phone (set for live updates)
 }
 
 // Contact represents a WhatsApp contact
@@ -33,6 +34,11 @@ type Contact struct {
 	LastMessageTime time.Time
 	Unread          int
 	Phone           string // +E.164 number of a direct chat, when known
+	// Muted is true while the chat is muted on your phone: WaTUI then plays no
+	// sound and shows no notification for it. MutedUntil is when the mute ends,
+	// or the zero time when it is muted "always".
+	Muted      bool
+	MutedUntil time.Time
 }
 
 // ConnectionStatus represents the connection state
