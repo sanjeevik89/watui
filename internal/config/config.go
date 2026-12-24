@@ -5,6 +5,11 @@ import (
 	"path/filepath"
 )
 
+// DefaultBridgeURL is where WaTUI finds the bridge unless WATUI_BRIDGE_URL says
+// otherwise. The bridge listens on 127.0.0.1 only; "localhost" may resolve to ::1
+// first, where nothing listens, so the address is spelled out.
+const DefaultBridgeURL = "http://127.0.0.1:8080"
+
 // Config holds application configuration (Bridge mode only)
 type Config struct {
 	DBPath        string
@@ -13,7 +18,7 @@ type Config struct {
 	Theme         string
 	VimMode       bool
 	AutoReconnect bool
-	BridgeURL     string // URL of WhatsApp bridge API (e.g., "http://localhost:8080")
+	BridgeURL     string // URL of WhatsApp bridge API (e.g., "http://127.0.0.1:8080")
 	SettingsPath  string // Persisted user preferences (theme); empty disables persistence
 	DownloadDir   string // Where downloaded media is copied (WATUI_DOWNLOAD_DIR)
 }
@@ -26,7 +31,7 @@ func DefaultConfig() *Config {
 	// Read environment variables for bridge configuration
 	bridgeURL := os.Getenv("WATUI_BRIDGE_URL")
 	if bridgeURL == "" {
-		bridgeURL = "http://localhost:8080"
+		bridgeURL = DefaultBridgeURL
 	}
 
 	downloadDir := os.Getenv("WATUI_DOWNLOAD_DIR")

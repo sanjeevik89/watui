@@ -4,7 +4,7 @@ A high-fidelity, cross-platform Terminal User Interface (TUI) for WhatsApp, opti
 
 **v0.7.0 - Finder, live updates, replies, media & themes**
 
-**Architecture**: Bridge Mode - Communicates with WhatsApp Bridge via REST API (localhost:8080)
+**Architecture**: Bridge Mode - Communicates with WhatsApp Bridge via REST API (127.0.0.1:8080, this machine only)
 
 ## ✨ Features
 
@@ -82,7 +82,7 @@ WaTUI now uses a **separation of concerns** architecture:
 │   • User input handling     │
 │   • HTTP API calls          │
 └─────────────┬───────────────┘
-              │ HTTP REST API (localhost:8080)
+              │ HTTP REST API (127.0.0.1:8080)
               ↓
 ┌─────────────────────────────┐
 │   WhatsApp Bridge           │
@@ -126,7 +126,7 @@ fixed on the next start, and if the address book was never synced the bridge fet
 ### Prerequisites
 
 - Go 1.26 or later
-- WhatsApp Bridge running on localhost:8080 (or configured URL)
+- WhatsApp Bridge running on 127.0.0.1:8080 (or configured URL)
 - Terminal with 256-color support (recommended)
 
 ### Setup (Two Terminals)
@@ -166,12 +166,13 @@ go run ./cmd/watui
 
 | Variable | Description |
 |----------|-------------|
-| `WATUI_BRIDGE_URL` | Bridge URL (default `http://localhost:8080`) |
+| `WATUI_BRIDGE_URL` | Bridge URL (default `http://127.0.0.1:8080`) |
 | `WATUI_DOWNLOAD_DIR` | Where downloaded media is saved (default `~/Downloads/watui`) |
 | `WATUI_NO_SOUND` | Set to `1` to disable the new-message sound |
 | `WATUI_NO_DESKTOP_NOTIFY` | Set to `1` to disable desktop notifications |
 | `WATUI_SOUND` | Path to an audio file to play instead of the default tone (macOS `afplay`, Linux `paplay`/`aplay`) |
 | `WATUI_BRIDGE_NO_READ_RECEIPTS` | Bridge only: set to `1` to clear unread counts without sending read receipts |
+| `WATBRIDGE_ADDR` | Bridge only: address the bridge listens on, as host:port (default `127.0.0.1:8080`, this machine only). See [Who can reach the bridge](#who-can-reach-the-bridge) before changing it |
 
 Notifications fire only for incoming messages in chats you are not viewing, and only for
 messages from the last two minutes (so a history sync stays quiet). Like your phone, WaTUI
@@ -314,6 +315,39 @@ With 537 chats available:
 
 WaTUI stays on the login screen, shows the bridge error, and retries every few seconds. As
 soon as the bridge answers, the chat list loads and live updates start.
+
+### "port 8080 is already in use"
+
+The bridge opens its port before it connects to WhatsApp. If something already holds the port,
+usually another bridge that is still running, it stops straight away, with exit status 1:
+
+```
+watbridge: port 8080 is already in use, perhaps by another watbridge: stop it and try again, or choose another address with WATBRIDGE_ADDR
+```
+
+Stop the other one: two bridges linked as the same device knock each other off WhatsApp. To see
+what holds the port, use `ss -ltnp 'sport = :8080'` on Linux or `lsof -nP -iTCP:8080 -sTCP:LISTEN`
+on macOS. To run on another port instead, start the bridge with `WATBRIDGE_ADDR=127.0.0.1:9090`
+and WaTUI with `WATUI_BRIDGE_URL=http://127.0.0.1:9090`.
+
+### Who can reach the bridge
+
+The bridge's API has no password: whoever can call it can read your chats and send messages as
+you. So the bridge listens on `127.0.0.1:8080`, which only programs on the same machine can reach.
+It also refuses (403) requests that a web page open in your browser could make:
+
+- a `Host` other than 127.0.0.1, localhost or ::1 (what a page on a domain that points at
+  127.0.0.1 would send);
+- any `Origin` header, which browsers add to cross-site requests;
+- a POST whose `Content-Type` isn't `application/json`.
+
+WaTUI's requests pass. With `curl`, add `-H 'Content-Type: application/json'` to POSTs.
+
+To use WaTUI on another machine, prefer an SSH tunnel and leave the bridge on 127.0.0.1:
+`ssh -L 8080:127.0.0.1:8080 bridge-host` on the WaTUI machine. To listen on the network instead,
+choose the address yourself, for example `WATBRIDGE_ADDR=0.0.0.0:8080`. The bridge then warns at
+start-up that anyone who can reach it can read your chats and send messages as you, so only do
+this on a network you trust.
 
 ### "Client outdated (405)"
 

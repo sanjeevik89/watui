@@ -219,7 +219,7 @@ type sidebarModel struct {
 func NewModel(dbPath string) (Model, error) {
 	cfg := &config.Config{
 		DBPath:    dbPath,
-		BridgeURL: "http://localhost:8080",
+		BridgeURL: config.DefaultBridgeURL,
 	}
 	return NewModelWithConfig(cfg)
 }
