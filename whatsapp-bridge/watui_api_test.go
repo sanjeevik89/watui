@@ -62,7 +62,7 @@ func TestListChatsOrderPreviewAndUnread(t *testing.T) {
 	if chats[0].Name != "New" || chats[0].Unread != 2 || chats[0].LastMsg != "hello there" {
 		t.Fatalf("unexpected first chat: %+v", chats[0])
 	}
-	if !chats[1].IsGroup || chats[1].LastMsg != "[image]" || chats[1].Name != "grp@g.us" {
+	if !chats[1].IsGroup || chats[1].LastMsg != "[image]" || chats[1].Name != unnamedGroup {
 		t.Fatalf("unexpected group chat: %+v", chats[1])
 	}
 	if chats[0].LastMessageTime != now.Unix() {
@@ -83,7 +83,7 @@ func TestListMessagesOldestFirstWithIDs(t *testing.T) {
 	storeText(t, s, "m1", chat, "first", now.Add(-2*time.Minute), false)
 	storeText(t, s, "m2", chat, "second", now.Add(-time.Minute), true)
 	storeText(t, s, "old", chat, "too old", now.Add(-3*time.Hour), false)
-	s.SetMessageExtras("m2", chat, "first", "me@s.whatsapp.net")
+	s.SetMessageExtras("m2", chat, "first", "me@s.whatsapp.net", "")
 
 	msgs, err := s.ListMessages(chat, 50)
 	if err != nil {

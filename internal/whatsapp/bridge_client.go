@@ -231,6 +231,8 @@ type ChatInfo struct {
 	Presence bool   `json:"presence"`
 	// LastMessageTime is a Unix timestamp (seconds)
 	LastMessageTime int64 `json:"last_message_time"`
+	// Phone is the +E.164 number of a direct chat, when the bridge knows it (optional)
+	Phone string `json:"phone,omitempty"`
 }
 
 // MessagesResponse represents the response from messages endpoint
@@ -251,6 +253,9 @@ type MessageInfo struct {
 	MediaType  string `json:"media_type,omitempty"`
 	Filename   string `json:"filename,omitempty"`
 	QuotedText string `json:"quoted_text,omitempty"`
+	// Author's full JID and name, resolved by the bridge (optional; older bridges omit them)
+	SenderJID  string `json:"sender_jid,omitempty"`
+	SenderName string `json:"sender_name,omitempty"`
 }
 
 // GetContactsFromDatabase retrieves contacts from the bridge by querying chats
@@ -297,6 +302,7 @@ func (bc *BridgeClient) GetContactsFromDatabase() ([]types.Contact, error) {
 			LastMsg:         chat.LastMsg,
 			LastMessageTime: lastAt,
 			Unread:          chat.Unread,
+			Phone:           chat.Phone,
 		})
 	}
 
@@ -355,6 +361,7 @@ func (bc *BridgeClient) GetMessagesFromDatabase(chatJID string, limit int) ([]ty
 			MediaType:  msg.MediaType,
 			Filename:   msg.Filename,
 			QuotedText: msg.QuotedText,
+			SenderName: msg.SenderName,
 		})
 	}
 
@@ -525,6 +532,7 @@ func (bc *BridgeClient) GetUpdates(after int64) (int64, []types.Message, error) 
 			MediaType:  u.MediaType,
 			Filename:   u.Filename,
 			QuotedText: u.QuotedText,
+			SenderName: u.SenderName,
 		})
 	}
 	return result.Cursor, messages, nil

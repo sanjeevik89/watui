@@ -106,6 +106,15 @@ WaTUI now uses a **separation of concerns** architecture:
 `quoted_text`, oldest first. Rebuild the bridge after upgrading WaTUI — the TUI needs these
 fields and endpoints. The bridge migrates its existing `store/messages.db` automatically.
 
+**Names.** Chat names and group senders' names are resolved when they are read, the way
+WhatsApp shows them: your address-book name, then a business's verified name, then the name
+the person set for themselves, then their phone number. Chats and senders addressed by LID
+(`…@lid`) are matched to their phone number first. Group names are the group subjects. A
+contact WhatsApp has sent no name or number for shows as "Unknown contact", never as LID
+digits. `/api/chats` adds `phone` (+E.164, when known) and messages add `sender_jid` and
+`sender_name`; all three are optional. Names stored as bare numbers by older bridges are
+fixed on the next start, and if the address book was never synced the bridge fetches it once.
+
 ## 🚀 Quick Start
 
 ### Prerequisites

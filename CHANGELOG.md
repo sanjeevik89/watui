@@ -20,6 +20,20 @@ All notable changes to this project will be documented in this file.
 - Palettes are foreground-only, like wa-tui's: Ocean (new default), Matrix, Amber, Nord, Paper, plus Midnight and
   WhatsApp dark; saved theme IDs still work
 
+### Fixed - contact names
+
+- Chats and group senders showed phone numbers (or LID digits) instead of names. The bridge now
+  resolves names when chats and messages are read: address-book full name, first name, business
+  name, then push name, looking up both the LID and the phone number. The first name it ever saw
+  (often the bare number, because contacts and push names arrive after the history sync) no
+  longer sticks.
+- Group names come from the group subjects (`GetJoinedGroups` after connecting, and group-change
+  events) instead of "Group <id>".
+- Stored names are refreshed after contact, push-name and history syncs. If the address book
+  was never synced, the bridge fetches it once after connecting.
+- API: `/api/chats` adds optional `phone`; messages add optional `sender_jid` and `sender_name`.
+  The TUI shows `sender_name` for group senders and never turns a LID into a "+number".
+
 ### Changed - keyboard shortcuts that work on every keyboard
 
 - Every action now has a key that Chromebook, Mac, Windows and compact (75%, 65%) keyboards all have; F-keys,

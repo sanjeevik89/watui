@@ -408,14 +408,24 @@ func textLines(s string, style lipgloss.Style, width int) []string {
 
 // ---- names ----
 
-// peerName resolves a sender to a contact name where possible.
+// peerName resolves a sender to a name: the name the bridge sent with their
+// messages in the open chat, then a chat with them, then their number.
 func (m Model) peerName(from string) string {
-	for _, key := range []string{from, from + "@s.whatsapp.net"} {
+	msgs := m.messages[m.activeChat]
+	for i := len(msgs) - 1; i >= 0; i-- {
+		if msgs[i].From == from && !msgs[i].IsOwn && strings.TrimSpace(msgs[i].SenderName) != "" {
+			return msgs[i].SenderName
+		}
+	}
+	for _, key := range []string{from, from + "@s.whatsapp.net", from + "@lid"} {
 		if c, ok := m.contacts[key]; ok && strings.TrimSpace(c.Name) != "" && c.Name != c.JID {
 			return c.Name
 		}
 	}
-	return FormatPeerLabel(from)
+	if label := FormatPeerLabel(from); label != "" {
+		return label
+	}
+	return unknownContact
 }
 
 // senderLabel is how a message's author is shown: "You", the contact's name in a
@@ -426,6 +436,9 @@ func (m Model) senderLabel(msg types.Message) string {
 	}
 	if c, ok := m.contacts[m.activeChat]; ok && !c.IsGroup {
 		return displayName(c)
+	}
+	if name := strings.TrimSpace(msg.SenderName); name != "" {
+		return name
 	}
 	return m.peerName(msg.From)
 }
