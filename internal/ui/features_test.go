@@ -1,0 +1,357 @@
+package ui
+
+import (
+	"fmt"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
+	"github.com/sanjeevik89/watui/internal/config"
+	"github.com/sanjeevik89/watui/pkg/types"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+// offlineModel builds a model whose bridge URL points at a closed server, so it
+// always falls back to sample data no matter what runs on localhost:8080.
+func offlineModel(t *testing.T) Model {
+	t.Helper()
+	srv := httptest.NewServer(nil)
+	url := srv.URL
+	srv.Close()
+
+	m, err := NewModelWithConfig(&config.Config{
+		BridgeURL:    url,
+		SettingsPath: filepath.Join(t.TempDir(), "settings.json"),
+		DownloadDir:  t.TempDir(),
+	})
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		m.cancel()
+		ApplyPalette(PaletteByID(DefaultPaletteID))
+	})
+	return m
+}
+
+// readyModel is an offline model past the login screen at the given size.
+func readyModel(t *testing.T, w, h int) Model {
+	m := offlineModel(t)
+	m.mode = "normal"
+	m.authenticated = true
+	next, _ := m.Update(tea.WindowSizeMsg{Width: w, Height: h})
+	return next.(Model)
+}
+
+func key(s string) tea.KeyMsg {
+	special := map[string]tea.KeyType{
+		"enter": tea.KeyEnter, "esc": tea.KeyEsc, "tab": tea.KeyTab, "up": tea.KeyUp, "down": tea.KeyDown,
+		"ctrl+k": tea.KeyCtrlK, "ctrl+o": tea.KeyCtrlO, "ctrl+up": tea.KeyCtrlUp, "ctrl+down": tea.KeyCtrlDown,
+		"f2": tea.KeyF2,
+	}
+	if t, ok := special[s]; ok {
+		return tea.KeyMsg{Type: t}
+	}
+	return tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(s)}
+}
+
+func press(m Model, keys ...string) Model {
+	for _, k := range keys {
+		next, _ := m.Update(key(k))
+		m = next.(Model)
+	}
+	return m
+}
+
+func TestOfflineStartStaysOnLoginWithSampleData(t *testing.T) {
+	m := offlineModel(t)
+	assert.Equal(t, "login", m.mode)
+	assert.False(t, m.live)
+	assert.False(t, m.authenticated)
+	assert.Len(t, m.sidebar.contacts, 10)
+}
+
+func TestTypingQInAMessageDoesNotQuit(t *testing.T) {
+	m := press(readyModel(t, 100, 30), "j", "tab", "q")
+	assert.Equal(t, "input", m.mode)
+	assert.Equal(t, "q", m.input.Value())
+}
+
+func TestDraftsAreKeptPerChat(t *testing.T) {
+	m := press(readyModel(t, 100, 30), "j") // Bob
+	bob := m.activeChat
+	m = press(m, "tab", "hello bob", "esc", "j") // leave the draft, move to Carol
+	assert.NotEqual(t, bob, m.activeChat)
+	assert.Equal(t, "", m.input.Value(), "Carol starts with an empty box")
+
+	m = press(m, "k") // back to Bob
+	assert.Equal(t, bob, m.activeChat)
+	assert.Equal(t, "hello bob", m.input.Value())
+}
+
+func TestFilterUnreadAndSortKeys(t *testing.T) {
+	m := readyModel(t, 100, 30)
+
+	m = press(m, "3")
+	assert.Equal(t, []string{"123456789@g.us"}, jids(m.visibleChats()))
+
+	m = press(m, "2")
+	assert.Len(t, m.visibleChats(), 9)
+
+	m = press(m, "1", "u")
+	for _, c := range m.visibleChats() {
+		assert.Positive(t, c.Unread)
+	}
+	assert.Len(t, m.visibleChats(), 6)
+
+	m = press(m, "o", "o")
+	assert.Equal(t, SortAlpha, m.listOpts.Sort)
+	assert.Equal(t, "Alice Johnson", m.visibleChats()[0].Name)
+	assert.Contains(t, m.View(), "All · A–Z · Unread")
+}
+
+func TestPaginationOpensTheChatOnTheNewPage(t *testing.T) {
+	m := readyModel(t, 100, 30)
+	var many []types.Contact
+	now := time.Now()
+	for i := 0; i < 25; i++ {
+		many = append(many, types.Contact{
+			JID:             fmt.Sprintf("%02d@s.whatsapp.net", i),
+			Name:            fmt.Sprintf("Chat %02d", i),
+			LastMessageTime: now.Add(-time.Duration(i) * time.Minute),
+		})
+	}
+	m.setContacts(many)
+
+	m = press(m, "n")
+	assert.Equal(t, "10@s.whatsapp.net", m.activeChat)
+	assert.Equal(t, 1, m.sidebar.currentPage)
+	assert.Contains(t, m.View(), "Page 2 of 3")
+
+	m = press(m, "n", "j")
+	assert.Equal(t, "21@s.whatsapp.net", m.activeChat)
+
+	m = press(m, "p")
+	assert.Equal(t, "10@s.whatsapp.net", m.activeChat)
+}
+
+func TestReplyPickMovesAndClears(t *testing.T) {
+	m := press(readyModel(t, 100, 30), "j")
+	msgs := m.messages[m.activeChat]
+	require.NotEmpty(t, msgs)
+
+	m = press(m, "ctrl+up")
+	assert.Equal(t, msgs[len(msgs)-1].ID, m.replyToID, "first pick is the newest message")
+	m = press(m, "ctrl+up")
+	assert.Equal(t, msgs[len(msgs)-2].ID, m.replyToID)
+	m = press(m, "ctrl+down", "ctrl+down")
+	assert.Equal(t, "", m.replyToID, "moving past the newest clears the pick")
+
+	// In the message box Esc clears the quote before leaving the box
+	m = press(m, "tab", "ctrl+up")
+	assert.Contains(t, m.View(), "Replying to")
+	m = press(m, "esc")
+	assert.Equal(t, "", m.replyToID)
+	assert.Equal(t, "input", m.mode)
+	m = press(m, "esc")
+	assert.Equal(t, "normal", m.mode)
+}
+
+func TestFinderOpensChatsAndJumpsToMessages(t *testing.T) {
+	m := press(readyModel(t, 100, 30), "ctrl+k")
+	require.True(t, m.finder.open)
+
+	m = press(m, "carol", "enter")
+	assert.False(t, m.finder.open)
+	assert.Equal(t, "5555555555@s.whatsapp.net", m.activeChat)
+
+	m = press(m, "/", "email")
+	require.NotEmpty(t, m.finder.results)
+	assert.Equal(t, finderMessage, m.finder.results[0].kind)
+	want := m.finder.results[0].msgID
+	m = press(m, "enter")
+	assert.Equal(t, want, m.highlightID)
+}
+
+func TestFinderSelectsChatHiddenByFilter(t *testing.T) {
+	m := press(readyModel(t, 100, 30), "3", "ctrl+k", "bob", "enter")
+	assert.Equal(t, "9876543210@s.whatsapp.net", m.activeChat)
+	assert.Equal(t, FilterAll, m.listOpts.Filter, "filter resets so the chat is selectable")
+	assert.Equal(t, m.activeChat, m.selectedJID())
+}
+
+func TestThemePickerPreviewsSavesAndReverts(t *testing.T) {
+	m := readyModel(t, 100, 30)
+
+	m = press(m, "f2", "down", "esc")
+	assert.Equal(t, DefaultPaletteID, theme.ID, "Esc reverts the preview")
+	assert.Equal(t, DefaultPaletteID, m.themeID)
+
+	m = press(m, "f2", "down", "enter")
+	assert.Equal(t, Palettes[1].ID, m.themeID)
+	assert.Equal(t, Palettes[1].ID, theme.ID)
+	assert.Equal(t, Palettes[1].ID, config.LoadSettings(m.settingsPath).Theme)
+}
+
+func TestSavedThemeIsAppliedOnStartup(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "settings.json")
+	require.NoError(t, config.SaveSettings(path, config.Settings{Theme: "nord"}))
+	t.Cleanup(func() { ApplyPalette(PaletteByID(DefaultPaletteID)) })
+
+	m, err := NewModelWithConfig(&config.Config{BridgeURL: "http://127.0.0.1:1", SettingsPath: path})
+	require.NoError(t, err)
+	defer m.cancel()
+	assert.Equal(t, "nord", m.themeID)
+	assert.Equal(t, "nord", theme.ID)
+}
+
+func TestSplitUpdates(t *testing.T) {
+	now := time.Now()
+	msgs := []types.Message{
+		{ID: "1", ChatJID: "carol@s.whatsapp.net", Timestamp: now},                       // notify
+		{ID: "2", ChatJID: "eve@s.whatsapp.net", IsOwn: true, Timestamp: now},            // own: no
+		{ID: "3", ChatJID: "bob@s.whatsapp.net", Timestamp: now},                         // open chat: no
+		{ID: "4", ChatJID: "frank@s.whatsapp.net", Timestamp: now.Add(-1 * time.Hour)},   // history: no
+		{ID: "5", ChatJID: "g@g.us", Timestamp: now.Add(-30 * time.Second), From: "263"}, // notify
+	}
+	touched, incoming, notifyList := splitUpdates(msgs, "bob@c.us", now)
+	assert.True(t, touched)
+	assert.True(t, incoming)
+	assert.Equal(t, []string{"1", "5"}, []string{notifyList[0].ID, notifyList[1].ID})
+}
+
+func TestNotifyCmdPlaysOneSoundAndCapsToasts(t *testing.T) {
+	sounds := 0
+	var toasts []string
+	origSound, origDesktop := notifySound, notifyDesktop
+	t.Cleanup(func() { notifySound, notifyDesktop = origSound, origDesktop })
+	notifySound = func() { sounds++ }
+	notifyDesktop = func(title, subtitle, body string) bool {
+		toasts = append(toasts, title+"|"+subtitle+"|"+body)
+		return true
+	}
+
+	msgs := []types.Message{
+		{ChatJID: "g@g.us", ChatName: "Team", From: "263", Text: "hi all"},
+		{ChatJID: "1@s.whatsapp.net", ChatName: "1@s.whatsapp.net", MediaType: "image"},
+		{ChatJID: "2@s.whatsapp.net", ChatName: "Bea", Text: "x"},
+		{ChatJID: "3@s.whatsapp.net", ChatName: "Cy", Text: "y"},
+	}
+	notifyCmd(msgs)()
+	assert.Equal(t, 1, sounds)
+	require.Len(t, toasts, maxDesktopToasts)
+	assert.Equal(t, "Team|+263|hi all", toasts[0])
+	assert.Equal(t, "+1||[image]", toasts[1], "unknown chat names fall back to the phone number")
+}
+
+func TestUpdatesAdvanceCursorAndInvalidateOtherChats(t *testing.T) {
+	m := press(readyModel(t, 100, 30), "j")
+	m.live = true
+	other := "5555555555@s.whatsapp.net"
+	require.Contains(t, m.messages, other)
+
+	next, cmd := m.Update(updatesMsg{after: 4, cursor: 9, messages: []types.Message{
+		{ID: "x", ChatJID: other, Timestamp: time.Now().Add(-time.Hour)},
+	}})
+	m = next.(Model)
+	assert.NotNil(t, cmd)
+	assert.Equal(t, int64(9), m.updateCursor)
+	assert.NotContains(t, m.messages, other, "stale cache is dropped and reloads on open")
+	assert.True(t, m.connected)
+}
+
+func TestMediaDownloadAndOpenFeedback(t *testing.T) {
+	m := press(readyModel(t, 100, 30), "j")
+	m = press(m, "d")
+	assert.Contains(t, m.flash, "No media")
+	m = press(m, "ctrl+o")
+	assert.Contains(t, m.flash, "Nothing downloaded yet")
+
+	m.messages[m.activeChat] = append(m.messages[m.activeChat],
+		types.Message{ID: "media1", MediaType: "image", Timestamp: time.Now()})
+	m = press(m, "d")
+	assert.Contains(t, m.flash, "needs the bridge")
+	assert.Contains(t, m.View(), "[image]  [d to download]")
+
+	var opened string
+	orig := openFile
+	t.Cleanup(func() { openFile = orig })
+	openFile = func(p string) bool { opened = p; return true }
+
+	next, _ := m.Update(mediaDownloadedMsg{msgID: "media1", path: "/tmp/watui/a.jpg"})
+	m = next.(Model)
+	assert.Contains(t, m.View(), "[Ctrl+O to open]")
+	m = press(m, "ctrl+o")
+	assert.Equal(t, "/tmp/watui/a.jpg", opened)
+}
+
+func TestCopyIntoDir(t *testing.T) {
+	src := filepath.Join(t.TempDir(), "bridge.jpg")
+	require.NoError(t, os.WriteFile(src, []byte("jpeg"), 0o644))
+	dir := filepath.Join(t.TempDir(), "downloads", "watui")
+
+	dest, err := copyIntoDir(src, dir, "photo.jpg")
+	require.NoError(t, err)
+	assert.Equal(t, filepath.Join(dir, "photo.jpg"), dest)
+	data, err := os.ReadFile(dest)
+	require.NoError(t, err)
+	assert.Equal(t, "jpeg", string(data))
+}
+
+func TestAuthCompleteKeepsYouInTheMessageBox(t *testing.T) {
+	m := press(readyModel(t, 100, 30), "j", "tab")
+	next, _ := m.Update(authCompleteMsg{jid: "me@s.whatsapp.net"})
+	assert.Equal(t, "input", next.(Model).mode)
+}
+
+func TestChatReloadKeepsSelectionOnTheSameChat(t *testing.T) {
+	m := press(readyModel(t, 100, 30), "j", "j") // Carol
+	carol := m.selectedJID()
+
+	reordered := append([]types.Contact{m.contacts[carol]}, m.sidebar.contacts...)
+	reordered[0].LastMessageTime = time.Now().Add(time.Minute)
+	next, _ := m.Update(chatsLoadedMsg{contacts: dedupe(reordered)})
+	m = next.(Model)
+	assert.Equal(t, carol, m.selectedJID())
+	assert.Equal(t, 0, m.sidebar.selectedIdx)
+	assert.True(t, m.live)
+}
+
+func dedupe(cs []types.Contact) []types.Contact {
+	seen := map[string]bool{}
+	var out []types.Contact
+	for _, c := range cs {
+		if !seen[c.JID] {
+			seen[c.JID] = true
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+func TestLayoutFitsTheTerminal(t *testing.T) {
+	for _, size := range [][2]int{{80, 24}, {100, 30}, {140, 45}} {
+		w, h := size[0], size[1]
+		t.Run(fmt.Sprintf("%dx%d", w, h), func(t *testing.T) {
+			m := press(readyModel(t, w, h), "j", "tab", "ctrl+up")
+			next, _ := m.Update(mediaDownloadedMsg{msgID: "x", path: "/tmp/a.jpg"}) // sets a flash line
+			m = next.(Model)
+			require.NotEmpty(t, m.flash)
+			assert.Equal(t, 3, strings.Count(m.View(), "╰"), "sidebar, chat pane and input box keep their bottom borders")
+			for name, view := range map[string]string{
+				"chat":   m.View(),
+				"finder": press(m, "ctrl+k").View(),
+				"picker": press(m, "esc", "esc", "f2").View(),
+			} {
+				assert.LessOrEqual(t, lipgloss.Height(view), h, "%s view is taller than the terminal", name)
+				for _, line := range strings.Split(view, "\n") {
+					assert.LessOrEqual(t, lipgloss.Width(line), w, "%s view line too wide: %q", name, line)
+				}
+			}
+		})
+	}
+}

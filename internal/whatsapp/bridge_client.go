@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/url"
 	"time"
 
 	"github.com/sanjeevik89/watui/pkg/types"
@@ -29,6 +30,7 @@ type SendMessageRequest struct {
 	Recipient string `json:"recipient"`
 	Message   string `json:"message"`
 	MediaPath string `json:"media_path,omitempty"`
+	ReplyToID string `json:"reply_to_id,omitempty"`
 }
 
 // SendMessageResponse represents the response from sending a message
@@ -227,6 +229,8 @@ type ChatInfo struct {
 	LastMsg  string `json:"last_message"`
 	Unread   int    `json:"unread_count"`
 	Presence bool   `json:"presence"`
+	// LastMessageTime is a Unix timestamp (seconds)
+	LastMessageTime int64 `json:"last_message_time"`
 }
 
 // MessagesResponse represents the response from messages endpoint
@@ -243,6 +247,10 @@ type MessageInfo struct {
 	Text      string `json:"text"`
 	Timestamp int64  `json:"timestamp"`
 	IsFromMe  bool   `json:"is_from_me"`
+	// Media and reply metadata (empty for plain text messages)
+	MediaType  string `json:"media_type,omitempty"`
+	Filename   string `json:"filename,omitempty"`
+	QuotedText string `json:"quoted_text,omitempty"`
 }
 
 // GetContactsFromDatabase retrieves contacts from the bridge by querying chats
@@ -275,14 +283,20 @@ func (bc *BridgeClient) GetContactsFromDatabase() ([]types.Contact, error) {
 			icon = "🟢"
 		}
 
+		var lastAt time.Time
+		if chat.LastMessageTime > 0 {
+			lastAt = time.Unix(chat.LastMessageTime, 0)
+		}
+
 		contacts = append(contacts, types.Contact{
-			JID:      chat.JID,
-			Name:     chat.Name,
-			IsGroup:  chat.IsGroup,
-			Presence: chat.Presence,
-			Icon:     icon,
-			LastMsg:  chat.LastMsg,
-			Unread:   chat.Unread,
+			JID:             chat.JID,
+			Name:            chat.Name,
+			IsGroup:         chat.IsGroup,
+			Presence:        chat.Presence,
+			Icon:            icon,
+			LastMsg:         chat.LastMsg,
+			LastMessageTime: lastAt,
+			Unread:          chat.Unread,
 		})
 	}
 
@@ -310,9 +324,9 @@ func (bc *BridgeClient) GetMessagesFromDatabase(chatJID string, limit int) ([]ty
 		Timeout: 10 * time.Second,
 	}
 
-	url := fmt.Sprintf("%s/api/messages?chat_jid=%s&limit=%d", bc.baseURL, chatJID, limit)
+	endpoint := fmt.Sprintf("%s/api/messages?chat_jid=%s&limit=%d", bc.baseURL, url.QueryEscape(chatJID), limit)
 
-	resp, err := client.Get(url)
+	resp, err := client.Get(endpoint)
 	if err != nil {
 		return []types.Message{}, fmt.Errorf("failed to fetch messages from API: %w", err)
 	}
@@ -330,13 +344,17 @@ func (bc *BridgeClient) GetMessagesFromDatabase(chatJID string, limit int) ([]ty
 	var messages []types.Message
 	for _, msg := range result.Messages {
 		messages = append(messages, types.Message{
-			ID:        msg.ID,
-			From:      msg.From,
-			Text:      msg.Text,
-			Timestamp: time.Unix(msg.Timestamp, 0),
-			Delivered: true,
-			Read:      false,
-			IsOwn:     msg.IsFromMe,
+			ID:         msg.ID,
+			From:       msg.From,
+			Text:       msg.Text,
+			Timestamp:  time.Unix(msg.Timestamp, 0),
+			Delivered:  true,
+			Read:       false,
+			IsOwn:      msg.IsFromMe,
+			ChatJID:    chatJID,
+			MediaType:  msg.MediaType,
+			Filename:   msg.Filename,
+			QuotedText: msg.QuotedText,
 		})
 	}
 
@@ -428,5 +446,103 @@ func (bc *BridgeClient) WaitForResponse(timeout time.Duration) error {
 	// 1. Polling for incoming messages from the bridge
 	// 2. Or setting up a webhook for the bridge to call back
 	// For now, this is a placeholder
+	return nil
+}
+
+// SendReply sends a text message that quotes an earlier message (by its ID) in the same chat.
+func (bc *BridgeClient) SendReply(recipient, message, replyToID string) (bool, string, error) {
+	return bc.postSend(SendMessageRequest{Recipient: recipient, Message: message, ReplyToID: replyToID})
+}
+
+func (bc *BridgeClient) postSend(req SendMessageRequest) (bool, string, error) {
+	body, err := json.Marshal(req)
+	if err != nil {
+		return false, "", fmt.Errorf("failed to marshal request: %w", err)
+	}
+
+	resp, err := bc.httpClient.Post(fmt.Sprintf("%s/api/send", bc.baseURL), "application/json", bytes.NewReader(body))
+	if err != nil {
+		return false, "", fmt.Errorf("failed to send request: %w", err)
+	}
+	defer resp.Body.Close()
+
+	var result SendMessageResponse
+	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
+		return false, "", fmt.Errorf("failed to decode response (status %d): %w", resp.StatusCode, err)
+	}
+	return result.Success, result.Message, nil
+}
+
+// UpdateInfo is one message from the bridge's live update feed.
+type UpdateInfo struct {
+	MessageInfo
+	ChatJID  string `json:"chat_jid"`
+	ChatName string `json:"chat_name"`
+}
+
+// UpdatesResponse is the payload of GET /api/updates.
+type UpdatesResponse struct {
+	Success  bool         `json:"success"`
+	Message  string       `json:"message"`
+	Cursor   int64        `json:"cursor"`
+	Messages []UpdateInfo `json:"messages"`
+}
+
+// GetUpdates returns messages the bridge stored after the given cursor, plus the next
+// cursor. Pass a negative cursor to start following from "now" without any history.
+func (bc *BridgeClient) GetUpdates(after int64) (int64, []types.Message, error) {
+	client := &http.Client{Timeout: 10 * time.Second}
+
+	resp, err := client.Get(fmt.Sprintf("%s/api/updates?after=%d", bc.baseURL, after))
+	if err != nil {
+		return after, nil, fmt.Errorf("failed to fetch updates: %w", err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		return after, nil, fmt.Errorf("bridge returned status %d for /api/updates", resp.StatusCode)
+	}
+
+	var result UpdatesResponse
+	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
+		return after, nil, fmt.Errorf("failed to decode updates: %w", err)
+	}
+	if !result.Success {
+		return after, nil, fmt.Errorf("bridge error: %s", result.Message)
+	}
+
+	messages := make([]types.Message, 0, len(result.Messages))
+	for _, u := range result.Messages {
+		messages = append(messages, types.Message{
+			ID:         u.ID,
+			From:       u.From,
+			Text:       u.Text,
+			Timestamp:  time.Unix(u.Timestamp, 0),
+			Delivered:  true,
+			IsOwn:      u.IsFromMe,
+			ChatJID:    u.ChatJID,
+			ChatName:   u.ChatName,
+			MediaType:  u.MediaType,
+			Filename:   u.Filename,
+			QuotedText: u.QuotedText,
+		})
+	}
+	return result.Cursor, messages, nil
+}
+
+// MarkRead clears the chat's unread counter on the bridge and lets it send read receipts.
+func (bc *BridgeClient) MarkRead(chatJID string) error {
+	body, err := json.Marshal(map[string]string{"chat_jid": chatJID})
+	if err != nil {
+		return err
+	}
+	resp, err := bc.httpClient.Post(fmt.Sprintf("%s/api/read", bc.baseURL), "application/json", bytes.NewReader(body))
+	if err != nil {
+		return fmt.Errorf("failed to mark chat read: %w", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("bridge returned status %d for /api/read", resp.StatusCode)
+	}
 	return nil
 }
