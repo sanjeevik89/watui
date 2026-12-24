@@ -27,6 +27,24 @@ All notable changes to this project will be documented in this file.
   `store/messages.db` when it starts; quotes stored before keep showing without an author. The mock
   bridge's quotes have authors.
 
+### Changed - status updates and channels get their own view
+
+- Status updates (`status@broadcast`) and channels (WhatsApp's newsletters, `…@newsletter` chats)
+  were listed as direct chats. Like WhatsApp's Updates tab, they now have their own filter on `4`
+  ("updates"); `1` (all) and `2` (direct) leave them out. Their rows are tagged `[status]` and
+  `[channel]`, and the Status row's preview says whose update is newest ("Priya Raman: [image]").
+- Each status update shows who posted it, instead of "Status" on every one.
+- Channels are shown by name, from WhatsApp, instead of their ID as if it were a phone number
+  ("+120363…"); a channel whose name hasn't arrived yet is "Unnamed channel". The bridge fetches the
+  names of the channels you follow when it connects, and a new channel's name in the background.
+- Status updates and channel posts are never notified and don't count towards the "Unread" total
+  in the top bar (their rows keep their own counts).
+- The Status chat and channels are read-only: Enter and Tab open them to read, and nothing can be
+  sent from them. A message to `status@broadcast` would post a status to all your contacts, and
+  only a channel's admins can post in it.
+- The bridge no longer sends read receipts for status updates or channel posts when you open them,
+  so people aren't told you viewed their status.
+
 ### Changed - wa-tui look
 
 - The interface now follows [gtchakama/wa-tui](https://github.com/gtchakama/wa-tui): single-line bordered panes

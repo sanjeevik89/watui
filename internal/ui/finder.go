@@ -45,10 +45,7 @@ func MatchesAllTerms(haystack, query string) bool {
 func buildFinderItems(contacts []types.Contact, activeChat string, messages []types.Message, sender func(types.Message) string) []finderItem {
 	items := make([]finderItem, 0, len(contacts)+len(messages))
 	for _, c := range contacts {
-		kind := "direct"
-		if c.IsGroup {
-			kind = "group"
-		}
+		kind := chatKind(c)
 		name := displayName(c)
 		items = append(items, finderItem{
 			kind:    finderChat,

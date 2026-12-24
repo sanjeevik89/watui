@@ -29,7 +29,7 @@ func TestChatsAreNewestFirstWithPreviewsAndUnread(t *testing.T) {
 	_, c := newClient(t, Options{})
 	chats, err := c.GetContactsFromDatabase()
 	require.NoError(t, err)
-	require.Len(t, chats, 15)
+	require.Len(t, chats, 17) // 9 direct, 1 unnamed direct, 5 groups, status, a channel
 	for i := 1; i < len(chats); i++ {
 		assert.False(t, chats[i].LastMessageTime.After(chats[i-1].LastMessageTime), "chat %d is newer than chat %d", i, i-1)
 	}

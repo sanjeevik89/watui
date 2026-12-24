@@ -33,6 +33,7 @@ import (
 const (
 	unknownContact = "Unknown contact"
 	unnamedGroup   = "Unnamed group"
+	unnamedChannel = "Unnamed channel"
 )
 
 // contactSource is the part of whatsmeow's device store that names are read from.
@@ -68,8 +69,8 @@ type NameResolver struct {
 	src contactSource
 
 	mu         sync.RWMutex
-	groups     map[types.JID]string // group subjects
-	groupTried map[types.JID]bool   // groups already looked up on WhatsApp
+	groups     map[types.JID]string // group subjects and channel names
+	groupTried map[types.JID]bool   // groups and channels already looked up on WhatsApp
 }
 
 func newNameResolver(src contactSource) *NameResolver {
@@ -149,7 +150,7 @@ func (r *NameResolver) fallbackLabel(ctx context.Context, jid types.JID) string 
 	return unknownContact
 }
 
-// SetGroupName records a group's subject.
+// SetGroupName records a group's subject or a channel's name.
 func (r *NameResolver) SetGroupName(jid types.JID, name string) {
 	if r == nil || cleanName(name) == "" {
 		return
@@ -173,7 +174,7 @@ func (r *NameResolver) groupName(jid types.JID) string {
 // sender's push name in a direct chat) are used when the contact store has nothing.
 func (r *NameResolver) KnownChatName(ctx context.Context, jid types.JID, candidates ...string) string {
 	switch jid.Server {
-	case types.GroupServer:
+	case types.GroupServer, types.NewsletterServer:
 		if name := r.groupName(jid); name != "" {
 			return name
 		}
@@ -202,12 +203,16 @@ func (r *NameResolver) ChatName(ctx context.Context, chatJID, stored string) str
 		return chatJID
 	}
 	switch jid.Server {
-	case types.GroupServer:
+	case types.GroupServer, types.NewsletterServer:
 		if !isPlaceholderName(stored, jid) {
 			return cleanName(stored)
 		}
 		if name := r.groupName(jid); name != "" {
 			return name
+		}
+		if jid.Server == types.NewsletterServer {
+			// A channel's ID is a long number, not a phone number: never show it
+			return unnamedChannel
 		}
 		return unnamedGroup
 	case types.DefaultUserServer, types.HiddenUserServer:
@@ -231,6 +236,10 @@ func (r *NameResolver) ChatName(ctx context.Context, chatJID, stored string) str
 // history); pushName is the push name the message carried, if any.
 func (r *NameResolver) SenderName(ctx context.Context, senderJID, sender, pushName string) string {
 	jid := senderJIDFrom(senderJID, sender)
+	if jid.Server == types.NewsletterServer {
+		// A channel posts as itself
+		return r.ChatName(ctx, jid.String(), "")
+	}
 	if !jid.IsEmpty() {
 		if name := r.PersonName(ctx, jid); name != "" {
 			return name
@@ -291,7 +300,7 @@ func isPlaceholderName(name string, jid types.JID) bool {
 	n := cleanName(name)
 	switch {
 	case n == "", n == jid.String(), n == jid.User, n == "+"+jid.User,
-		n == "Group "+jid.User, n == unknownContact, n == unnamedGroup:
+		n == "Group "+jid.User, n == unknownContact, n == unnamedGroup, n == unnamedChannel:
 		return true
 	case strings.Contains(n, "@") && !strings.Contains(n, " "):
 		return true // some other JID
@@ -351,7 +360,7 @@ func (store *MessageStore) BackfillChatNames(ctx context.Context) (int, error) {
 		}
 		var name string
 		switch jid.Server {
-		case types.GroupServer:
+		case types.GroupServer, types.NewsletterServer:
 			if isPlaceholderName(c.name, jid) {
 				name = store.names.groupName(jid)
 			}
@@ -400,6 +409,17 @@ func groupSubject(store *MessageStore, src groupInfoSource, jid types.JID, hint 
 	if jid.Server != types.GroupServer {
 		return ""
 	}
+	var lookup func()
+	if src != nil {
+		lookup = func() { lookupGroupSubject(store, src, jid) }
+	}
+	return nameOrLookup(store, jid, hint, lookup)
+}
+
+// nameOrLookup is a group's or channel's name from the resolver's cache, a hint or
+// the stored chat. When none of them has one, it runs lookup in the background,
+// once per chat, and returns "".
+func nameOrLookup(store *MessageStore, jid types.JID, hint string, lookup func()) string {
 	r := store.names
 	if name := r.groupName(jid); name != "" {
 		return name
@@ -412,7 +432,7 @@ func groupSubject(store *MessageStore, src groupInfoSource, jid types.JID, hint 
 		r.SetGroupName(jid, stored)
 		return cleanName(stored)
 	}
-	if r == nil || src == nil {
+	if r == nil || lookup == nil {
 		return ""
 	}
 	r.mu.Lock()
@@ -420,7 +440,7 @@ func groupSubject(store *MessageStore, src groupInfoSource, jid types.JID, hint 
 	r.groupTried[jid] = true
 	r.mu.Unlock()
 	if !tried {
-		go lookupGroupSubject(store, src, jid)
+		go lookup()
 	}
 	return ""
 }
@@ -433,10 +453,55 @@ func lookupGroupSubject(store *MessageStore, src groupInfoSource, jid types.JID)
 	if err != nil || info == nil {
 		return
 	}
-	store.names.SetGroupName(jid, info.Name)
+	setChatTitle(store, jid, info.Name)
+}
+
+// setChatTitle records a group's subject or a channel's name, and stores it on
+// the chat if the chat exists.
+func setChatTitle(store *MessageStore, jid types.JID, name string) {
+	store.names.SetGroupName(jid, name)
 	if name := store.names.groupName(jid); name != "" {
 		store.SetChatName(jid.String(), name)
 	}
+}
+
+// channelInfoSource is the part of the WhatsApp client that channel names come from.
+type channelInfoSource interface {
+	GetNewsletterInfo(ctx context.Context, jid types.JID) (*types.NewsletterMetadata, error)
+}
+
+// channelSource is the client as a channelInfoSource, or nil when there is no client.
+func channelSource(client *whatsmeow.Client) channelInfoSource {
+	if client == nil {
+		return nil
+	}
+	return client
+}
+
+// channelName is a channel's name, found the way groupSubject finds a group's:
+// cached, hinted or stored, else asked for once in the background. A channel
+// (an @newsletter chat) posts as itself and has no contact behind it, so its
+// ID, a long number, must never be shown as if it were a phone number.
+func channelName(store *MessageStore, src channelInfoSource, jid types.JID, hint string) string {
+	if jid.Server != types.NewsletterServer {
+		return ""
+	}
+	var lookup func()
+	if src != nil {
+		lookup = func() { lookupChannelName(store, src, jid) }
+	}
+	return nameOrLookup(store, jid, hint, lookup)
+}
+
+// lookupChannelName asks WhatsApp for a channel's name and stores it.
+func lookupChannelName(store *MessageStore, src channelInfoSource, jid types.JID) {
+	ctx, cancel := context.WithTimeout(context.Background(), groupLookupTimeout)
+	defer cancel()
+	meta, err := src.GetNewsletterInfo(ctx, jid)
+	if err != nil || meta == nil {
+		return
+	}
+	setChatTitle(store, jid, meta.ThreadMeta.Name.Text)
 }
 
 // broadcastName is the name stored for a broadcast chat: "Status" for status
@@ -489,12 +554,18 @@ func syncNamesAfterConnect(client *whatsmeow.Client, store *MessageStore, resync
 		logger.Warnf("Failed to load group names: %v", err)
 	} else {
 		for _, g := range groups {
-			if g == nil {
-				continue
+			if g != nil {
+				setChatTitle(store, g.JID, g.Name)
 			}
-			store.names.SetGroupName(g.JID, g.Name)
-			if name := store.names.groupName(g.JID); name != "" {
-				store.SetChatName(g.JID.String(), name)
+		}
+	}
+
+	if channels, err := client.GetSubscribedNewsletters(ctx); err != nil {
+		logger.Warnf("Failed to load channel names: %v", err)
+	} else {
+		for _, ch := range channels {
+			if ch != nil {
+				setChatTitle(store, ch.ID, ch.ThreadMeta.Name.Text)
 			}
 		}
 	}

@@ -473,6 +473,9 @@ func handleMessage(client *whatsmeow.Client, messageStore *MessageStore, msg *ev
 		// Status updates and broadcast lists: whatsmeow flags them as group
 		// messages, but they have no subject, and the poster doesn't name the chat
 		name = broadcastName(msg.Info.Chat)
+	case msg.Info.Chat.Server == types.NewsletterServer:
+		// A channel: it has no contact or push name, only its own name
+		name = channelName(messageStore, channelSource(client), msg.Info.Chat, "")
 	case msg.Info.IsFromMe:
 		name = messageStore.names.KnownChatName(ctx, msg.Info.Chat)
 	default:
@@ -901,6 +904,9 @@ func main() {
 			messageStore.names.SetGroupName(v.JID, v.Name)
 			messageStore.SetChatName(v.JID.String(), cleanName(v.Name))
 
+		case *events.NewsletterJoin:
+			setChatTitle(messageStore, v.ID, v.ThreadMeta.Name.Text)
+
 		case *events.Receipt:
 			// The chat was read on another of our devices: clear its unread counter
 			if v.IsFromMe && (v.Type == types.ReceiptTypeRead || v.Type == types.ReceiptTypeReadSelf) {
@@ -1037,9 +1043,12 @@ func handleHistorySync(client *whatsmeow.Client, messageStore *MessageStore, his
 		// The conversation's own name is a subject for groups and, sometimes, the
 		// contact's name for direct chats; the contact store is checked first
 		var name string
-		if jid.Server == types.GroupServer {
+		switch jid.Server {
+		case types.GroupServer:
 			name = groupSubject(messageStore, groupSource(client), jid, conversation.GetName())
-		} else {
+		case types.NewsletterServer:
+			name = channelName(messageStore, channelSource(client), jid, conversation.GetName())
+		default:
 			name = messageStore.names.KnownChatName(context.Background(), jid,
 				conversation.GetName(), conversation.GetDisplayName())
 		}
