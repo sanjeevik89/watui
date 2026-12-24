@@ -212,6 +212,33 @@ func TestModel_TimeoutTracking(t *testing.T) {
 	assert.True(t, m.authStartTime.IsZero() || m.authStartTime.After(time.Now().Add(-1*time.Second)))
 }
 
+// TestModel_AuthWaitKeepsStartTime is a regression test: the auth start time
+// used to be set on a copy of the model, so every poll after the first saw a
+// zero start, reported "connection timeout" at once and bounced a working
+// bridge session back to the login screen.
+func TestModel_AuthWaitKeepsStartTime(t *testing.T) {
+	m, err := NewModel(t.TempDir() + "/test.db")
+	require.NoError(t, err)
+
+	start := time.Now()
+	updatedTea, cmd := m.Update(authWaitMsg{start: start})
+	require.NotNil(t, cmd)
+	assert.True(t, updatedTea.(Model).authStartTime.Equal(start))
+
+	switch got := cmd().(type) {
+	case authErrorMsg:
+		t.Fatalf("second auth poll timed out immediately: %s", got.error)
+	case authWaitMsg:
+		assert.True(t, got.start.Equal(start), "poll must carry the original start time")
+	}
+
+	// An attempt that really is older than the timeout still fails.
+	old := time.Now().Add(-2 * time.Minute)
+	_, cmd = m.Update(authWaitMsg{start: old})
+	_, isErr := cmd().(authErrorMsg)
+	assert.True(t, isErr, "an expired auth attempt must report a timeout")
+}
+
 // TestModel_ContextCancellation tests proper context handling
 func TestModel_ContextCancellation(t *testing.T) {
 	dbPath := t.TempDir() + "/test.db"

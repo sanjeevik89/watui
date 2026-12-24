@@ -63,10 +63,15 @@ type reconnectMsg struct{}
 
 type tickMsg struct{}
 
-type authWaitMsg struct{} // Continue polling for auth events
+// authWaitMsg means "keep polling for auth events". start is when the current
+// auth attempt began, so the timeout survives from one poll to the next.
+type authWaitMsg struct {
+	start time.Time
+}
 
 type qrCodeMsg struct {
-	code string
+	code  string
+	start time.Time // start of the auth attempt that produced this code
 }
 
 type authCompleteMsg struct {
@@ -411,8 +416,9 @@ func (m Model) Init() tea.Cmd {
 
 // startAuthCmd initiates WhatsApp authentication
 func (m Model) startAuthCmd() tea.Cmd {
-	// Store auth start time for timeout tracking
-	m.authStartTime = time.Now()
+	// The start time travels with the poll messages: m is a copy here, so
+	// assigning it to m.authStartTime would be lost before the next poll.
+	start := time.Now()
 
 	// Start the connection in background
 	go func() {
@@ -427,11 +433,15 @@ func (m Model) startAuthCmd() tea.Cmd {
 	}()
 
 	// Return a non-blocking command that polls for events
-	return m.pollForAuthEvent()
+	return m.pollForAuthEvent(start)
 }
 
-// pollForAuthEvent polls for authentication events without blocking
-func (m Model) pollForAuthEvent() tea.Cmd {
+// pollForAuthEvent polls for authentication events without blocking. start is
+// when this auth attempt began; the timeout is measured from it.
+func (m Model) pollForAuthEvent(start time.Time) tea.Cmd {
+	if start.IsZero() {
+		start = time.Now()
+	}
 	return func() tea.Msg {
 		// Check for timeout
 		var timeoutDuration time.Duration
@@ -441,7 +451,7 @@ func (m Model) pollForAuthEvent() tea.Cmd {
 			timeoutDuration = 75 * time.Second
 		}
 
-		if time.Since(m.authStartTime) > timeoutDuration {
+		if time.Since(start) > timeoutDuration {
 			if m.waClient.HasExistingSession() {
 				return authErrorMsg{error: "Reconnection timeout - check internet connection"}
 			}
@@ -455,9 +465,9 @@ func (m Model) pollForAuthEvent() tea.Cmd {
 				return authErrorMsg{error: fmt.Sprintf("QR Error: %v", qrEvent.Err)}
 			}
 			if qrEvent.Code != "" {
-				return qrCodeMsg{code: qrEvent.Code}
+				return qrCodeMsg{code: qrEvent.Code, start: start}
 			}
-			return authWaitMsg{}
+			return authWaitMsg{start: start}
 
 		case authEvent := <-m.waClient.AuthCompleteEvents:
 			return authCompleteMsg{jid: authEvent.JID}
@@ -466,7 +476,7 @@ func (m Model) pollForAuthEvent() tea.Cmd {
 			return authErrorMsg{error: "Authentication cancelled"}
 
 		default:
-			return authWaitMsg{}
+			return authWaitMsg{start: start}
 		}
 	}
 }
@@ -592,8 +602,11 @@ func (m Model) update(msg tea.Msg) (Model, tea.Cmd) {
 		m.authenticated = false
 		m.mode = "login"
 		m.statusBar = "🟡 Waiting for QR scan..."
+		if !msg.start.IsZero() {
+			m.authStartTime = msg.start
+		}
 		// Continue listening for auth completion (don't restart connection)
-		return m, m.pollForAuthEvent()
+		return m, m.pollForAuthEvent(m.authStartTime)
 
 	case authCompleteMsg:
 		// Authentication successful
@@ -623,9 +636,14 @@ func (m Model) update(msg tea.Msg) (Model, tea.Cmd) {
 		})
 
 	case authWaitMsg:
-		// Continue polling for auth events
+		// Continue polling for auth events, keeping this attempt's start time
+		start := msg.start
+		if start.IsZero() {
+			start = time.Now()
+		}
+		m.authStartTime = start
 		return m, tea.Tick(100*time.Millisecond, func(t time.Time) tea.Msg {
-			return m.pollForAuthEvent()()
+			return m.pollForAuthEvent(start)()
 		})
 
 	case tickMsg:
