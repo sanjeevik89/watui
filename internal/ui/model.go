@@ -1264,11 +1264,29 @@ func copyIntoDir(src, dir, name string) (string, error) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return "", err
 	}
-	dest := filepath.Join(dir, filepath.Base(name))
+	base := filepath.Base(name)
+	dest := filepath.Join(dir, base)
 	if abs, err := filepath.Abs(src); err == nil {
 		if absDest, err := filepath.Abs(dest); err == nil && abs == absDest {
 			return dest, nil
 		}
+	}
+
+	// Never overwrite a different file with the same name ("image_<time>.jpg" can
+	// repeat): number the copy instead, and reuse a copy of this same file
+	ext := filepath.Ext(base)
+	stem := strings.TrimSuffix(base, ext)
+	for i := 1; ; i++ {
+		if _, err := os.Lstat(dest); os.IsNotExist(err) {
+			break
+		}
+		if same, _ := sameContent(src, dest); same {
+			return dest, nil
+		}
+		if i > 999 {
+			return "", fmt.Errorf("too many files named %s in %s", base, dir)
+		}
+		dest = filepath.Join(dir, fmt.Sprintf("%s (%d)%s", stem, i, ext))
 	}
 
 	in, err := os.Open(src)
@@ -1276,7 +1294,7 @@ func copyIntoDir(src, dir, name string) (string, error) {
 		return "", err
 	}
 	defer in.Close()
-	out, err := os.Create(dest)
+	out, err := os.OpenFile(dest, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
 	if err != nil {
 		return "", err
 	}
@@ -1285,6 +1303,43 @@ func copyIntoDir(src, dir, name string) (string, error) {
 		return "", err
 	}
 	return dest, out.Close()
+}
+
+// sameContent reports whether two files hold the same bytes.
+func sameContent(a, b string) (bool, error) {
+	fa, err := os.Open(a)
+	if err != nil {
+		return false, err
+	}
+	defer fa.Close()
+	fb, err := os.Open(b)
+	if err != nil {
+		return false, err
+	}
+	defer fb.Close()
+	if sa, err := fa.Stat(); err != nil {
+		return false, err
+	} else if sb, err := fb.Stat(); err != nil || sa.Size() != sb.Size() || !sb.Mode().IsRegular() {
+		return false, err
+	}
+	bufA, bufB := make([]byte, 64<<10), make([]byte, 64<<10)
+	for {
+		na, errA := io.ReadFull(fa, bufA)
+		nb, errB := io.ReadFull(fb, bufB)
+		if na != nb || string(bufA[:na]) != string(bufB[:nb]) {
+			return false, nil
+		}
+		endA := errA == io.EOF || errA == io.ErrUnexpectedEOF
+		endB := errB == io.EOF || errB == io.ErrUnexpectedEOF
+		switch {
+		case endA || endB:
+			return endA && endB, nil
+		case errA != nil:
+			return false, errA
+		case errB != nil:
+			return false, errB
+		}
+	}
 }
 
 func (m *Model) openDownloaded() {
