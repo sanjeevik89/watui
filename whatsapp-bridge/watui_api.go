@@ -28,6 +28,7 @@ func (store *MessageStore) migrate() error {
 		"ALTER TABLE messages ADD COLUMN quoted_text TEXT",
 		"ALTER TABLE messages ADD COLUMN sender_jid TEXT",
 		"ALTER TABLE messages ADD COLUMN sender_name TEXT",
+		"ALTER TABLE messages ADD COLUMN direct_path TEXT",
 	}
 	for _, stmt := range alters {
 		if _, err := store.db.Exec(stmt); err != nil && !strings.Contains(err.Error(), "duplicate column") {

@@ -54,6 +54,27 @@ All notable changes to this project will be documented in this file.
   requested for real groups, and in the background, so a slow answer never holds up incoming
   messages. The Status chat is named "Status" instead of after whoever posted last.
 
+### Fixed - media downloads
+
+- Downloads failed because the bridge cut the query string (`oh=`, `oe=`: WhatsApp's signature
+  and expiry) off the media's CDN path. The whatsmeow version in use builds the download URL
+  from that path alone, so the request went out unsigned. The bridge now keeps the direct path
+  exactly as WhatsApp sends it (new `messages.direct_path` column, added by migration) and, for
+  rows stored before, rebuilds it from the URL with the query string kept.
+- Media that has expired on WhatsApp's servers (403, 404 or 410) is fetched again: the bridge asks
+  your phone to upload it once more, waits up to 45 seconds for the answer, and downloads the new
+  copy. If the phone no longer has it, or doesn't answer, the TUI says so.
+- The TUI shows why a download failed instead of "the bridge could not download this media", and
+  waits up to 6 minutes instead of 30 seconds. The bridge gives up after 5 minutes, and finishes a
+  download even if the TUI stopped waiting, so pressing `d` again picks up the file.
+- File names sent with documents are cleaned before saving (no folders, control characters,
+  right-to-left overrides or leading dots), so a name like `../../.bashrc` can't write outside the
+  bridge's store folder. Saved files are prefixed with the message ID, so two photos received in
+  the same second no longer share one file, and copies in `~/Downloads/watui` get a numbered name
+  instead of overwriting a different file. Files are written under a temporary name and renamed,
+  so a download cut short is never mistaken for a finished one.
+- Every download logs its outcome in the bridge, including why it failed.
+
 ### Changed - keyboard shortcuts that work on every keyboard
 
 - Every action now has a key that Chromebook, Mac, Windows and compact (75%, 65%) keyboards all have; F-keys,

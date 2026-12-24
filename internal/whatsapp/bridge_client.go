@@ -4,9 +4,12 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"net/url"
+	"strings"
 	"time"
 
 	"github.com/sanjeevik89/watui/pkg/types"
@@ -184,7 +187,13 @@ func (bc *BridgeClient) SendFile(recipient, mediaPath string) (bool, string, err
 	return result.Success, result.Message, nil
 }
 
-// DownloadMedia downloads media from a message through the bridge API
+// MediaDownloadTimeout is how long DownloadMedia waits for the bridge. The bridge
+// gives up on a download after 5 minutes, including asking your phone to upload
+// expired media again.
+var MediaDownloadTimeout = 6 * time.Minute
+
+// DownloadMedia downloads media from a message through the bridge API. When the
+// bridge can't, the error says why.
 func (bc *BridgeClient) DownloadMedia(messageID, chatJID string) (bool, string, string, error) {
 	req := DownloadMediaRequest{
 		MessageID: messageID,
@@ -196,22 +205,35 @@ func (bc *BridgeClient) DownloadMedia(messageID, chatJID string) (bool, string, 
 		return false, "", "", fmt.Errorf("failed to marshal request: %w", err)
 	}
 
-	resp, err := bc.httpClient.Post(
+	client := &http.Client{Timeout: MediaDownloadTimeout}
+	resp, err := client.Post(
 		fmt.Sprintf("%s/api/download", bc.baseURL),
 		"application/json",
 		bytes.NewReader(body),
 	)
 	if err != nil {
+		var netErr net.Error
+		if errors.As(err, &netErr) && netErr.Timeout() {
+			// The bridge carries on, so asking again returns the file once it's saved
+			return false, "", "", errors.New("the bridge is still downloading: try again in a moment")
+		}
 		return false, "", "", fmt.Errorf("failed to send request: %w", err)
 	}
 	defer resp.Body.Close()
 
 	var result DownloadMediaResponse
 	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
-		return false, "", "", fmt.Errorf("failed to decode response: %w", err)
+		return false, "", "", fmt.Errorf("failed to decode response (%s): %w", resp.Status, err)
+	}
+	if !result.Success {
+		reason := strings.TrimSpace(strings.TrimPrefix(result.Message, "Failed to download media:"))
+		if reason == "" {
+			reason = "the bridge answered " + resp.Status
+		}
+		return false, "", "", errors.New(reason)
 	}
 
-	return result.Success, result.Filename, result.Path, nil
+	return true, result.Filename, result.Path, nil
 }
 
 // ChatsResponse represents the response from the chats endpoint

@@ -422,6 +422,33 @@ func TestCopyIntoDir(t *testing.T) {
 	assert.Equal(t, "jpeg", string(data))
 }
 
+func TestCopyIntoDirKeepsOtherFilesWithTheSameName(t *testing.T) {
+	bridge := t.TempDir()
+	dir := filepath.Join(t.TempDir(), "watui")
+	first := filepath.Join(bridge, "A-image_20261224_193331.jpg")
+	second := filepath.Join(bridge, "B-image_20261224_193331.jpg")
+	require.NoError(t, os.WriteFile(first, []byte("first photo"), 0o644))
+	require.NoError(t, os.WriteFile(second, []byte("second photo"), 0o644))
+
+	a, err := copyIntoDir(first, dir, "image_20261224_193331.jpg")
+	require.NoError(t, err)
+	b, err := copyIntoDir(second, dir, "image_20261224_193331.jpg")
+	require.NoError(t, err)
+	assert.Equal(t, filepath.Join(dir, "image_20261224_193331.jpg"), a)
+	assert.Equal(t, filepath.Join(dir, "image_20261224_193331 (1).jpg"), b)
+	da, _ := os.ReadFile(a)
+	db, _ := os.ReadFile(b)
+	assert.Equal(t, "first photo", string(da))
+	assert.Equal(t, "second photo", string(db))
+
+	// Downloading the same media again reuses its copy
+	again, err := copyIntoDir(second, dir, "image_20261224_193331.jpg")
+	require.NoError(t, err)
+	assert.Equal(t, b, again)
+	entries, _ := os.ReadDir(dir)
+	assert.Len(t, entries, 2)
+}
+
 func TestAuthCompleteKeepsYouInTheMessageBox(t *testing.T) {
 	m := press(readyModel(t, 100, 30), "j", "tab")
 	next, _ := m.Update(authCompleteMsg{jid: "me@s.whatsapp.net"})
