@@ -418,7 +418,10 @@ Contributions are welcome! Please:
 
 ## 📄 License
 
-See [LICENSE](LICENSE) file for details
+MIT, see [LICENSE](LICENSE). The bridge in `whatsapp-bridge/` started from
+[lharries/whatsapp-mcp](https://github.com/lharries/whatsapp-mcp) (MIT) and the interface follows
+[gtchakama/wa-tui](https://github.com/gtchakama/wa-tui) (ISC); their notices are in
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
 ## 🔗 Related Projects
 

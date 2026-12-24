@@ -446,7 +446,7 @@ Uses standard `net/http` with:
   "messages": [
     {
       "id": "msg_xyz",
-      "from": "919840046900",
+      "from": "15550100101",
       "text": "Hello there!",
       "is_from_me": false,
       "timestamp": 1737817800
@@ -460,7 +460,7 @@ Uses standard `net/http` with:
 **Request:**
 ```json
 {
-  "recipient": "919840046900@s.whatsapp.net",
+  "recipient": "15550100101@s.whatsapp.net",
   "message": "Hi!"
 }
 ```
