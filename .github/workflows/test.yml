@@ -1,0 +1,51 @@
+name: Test
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Go ${{ matrix.module }} on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+        module: [watui, bridge]
+    env:
+      CGO_ENABLED: "0"
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Go (TUI)
+        if: matrix.module == 'watui'
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Set up Go (bridge)
+        if: matrix.module == 'bridge'
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: whatsapp-bridge/go.mod
+          cache-dependency-path: whatsapp-bridge/go.sum
+
+      - name: Vet, test and build the TUI
+        if: matrix.module == 'watui'
+        run: |
+          go vet ./...
+          go test ./...
+          go build -o watui ./cmd/watui
+
+      - name: Vet, test and build the bridge
+        if: matrix.module == 'bridge'
+        working-directory: whatsapp-bridge
+        run: |
+          go vet ./...
+          go test ./...
+          go build -o bridge .

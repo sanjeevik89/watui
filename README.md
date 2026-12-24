@@ -2,11 +2,25 @@
 
 A high-fidelity, cross-platform Terminal User Interface (TUI) for WhatsApp, optimized for performance and keyboard-centric navigation with Vim bindings. 
 
-**v0.6.0 - Professional UI**
+**v0.7.0 - Finder, live updates, replies, media & themes**
 
 **Architecture**: Bridge Mode - Communicates with WhatsApp Bridge via REST API (localhost:8080)
 
 ## ✨ Features
+
+### New in v0.7.0 (ported from [gtchakama/wa-tui](https://github.com/gtchakama/wa-tui))
+
+- **Fuzzy finder** (`Ctrl+K` or `/`): search every chat plus the messages of the open chat; all words must match, in any order
+- **Chat list views**: `1`/`2`/`3` all / direct / groups, `u` unread only, `o` sort (recent → unread first → A–Z)
+- **Live updates**: new messages appear without restarting; unread badges and a total in the status bar
+- **Notifications**: a sound and a desktop notification for new messages in chats you are not viewing (macOS, Linux, Windows)
+- **Quoted replies**: `Ctrl+↑`/`Ctrl+↓` (or `Alt+↑`/`Alt+↓`, `K`/`J`) pick a message, then send to reply to it
+- **Per-chat drafts**: unsent text is kept when you switch chats
+- **Media**: `[image]`, `[video]`, `[doc]` placeholders; `d` downloads to `~/Downloads/watui/`, `Ctrl+O` opens the file
+- **Colour themes** (`F2`): Classic, WhatsApp green, Ocean, Matrix, Amber, Nord and Paper, saved to `~/.watui/settings.json`
+- **Read receipts**: opening a chat to type marks it read (direct chats; can be turned off on the bridge)
+
+### Core
 
 - **Professional UI Design** (v0.6.0): Modern, clean interface with sophisticated color scheme
 - **Bridge Integration**: Communicates with WhatsApp Bridge REST API
@@ -66,8 +80,15 @@ WaTUI now uses a **separation of concerns** architecture:
 | `/api/chats` | GET | List all contacts/chats |
 | `/api/messages` | GET | Get message history for a chat |
 | `/api/auth` | GET | Check authentication status |
-| `/api/send` | POST | Send message |
+| `/api/send` | POST | Send message (optional `reply_to_id` quotes a message) |
 | `/api/download` | POST | Download media |
+| `/api/updates` | GET | Messages stored after `?after=<cursor>` (live updates) |
+| `/api/read` | POST | Clear a chat's unread count and send read receipts |
+
+`/api/chats` returns chats newest first with `last_message`, `last_message_time` and
+`unread_count`; `/api/messages` returns message `id`, `media_type`, `filename` and
+`quoted_text`, oldest first. Rebuild the bridge after upgrading WaTUI — the TUI needs these
+fields and endpoints. The bridge migrates its existing `store/messages.db` automatically.
 
 ## 🚀 Quick Start
 
@@ -101,13 +122,18 @@ WaTUI will automatically load real contacts from the bridge!
 
 ### Environment Variables
 
-```bash
-# Configure bridge URL (defaults to http://localhost:8080)
-export WATUI_BRIDGE_URL=http://localhost:8080
+| Variable | Description |
+|----------|-------------|
+| `WATUI_BRIDGE_URL` | Bridge URL (default `http://localhost:8080`) |
+| `WATUI_DOWNLOAD_DIR` | Where downloaded media is saved (default `~/Downloads/watui`) |
+| `WATUI_NO_SOUND` | Set to `1` to disable the new-message sound |
+| `WATUI_NO_DESKTOP_NOTIFY` | Set to `1` to disable desktop notifications |
+| `WATUI_SOUND` | Path to an audio file to play instead of the default tone (macOS `afplay`, Linux `paplay`/`aplay`) |
+| `WATUI_BRIDGE_NO_READ_RECEIPTS` | Bridge only: set to `1` to clear unread counts without sending read receipts |
 
-# Run WaTUI
-./watui
-```
+Notifications fire only for incoming messages in chats you are not viewing, and only for
+messages from the last two minutes (so a history sync stays quiet). Desktop notifications
+use `osascript` on macOS, `notify-send` on Linux and a PowerShell balloon on Windows.
 
 ### Cross-Compilation
 
@@ -124,16 +150,33 @@ GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -o watui.exe ./cmd/watui
 
 ## ⌨️ Keyboard Shortcuts
 
+**Chat list**
+
 | Key | Action |
 |-----|--------|
-| `j` | Navigate down in contact list |
-| `k` | Navigate up in contact list |
-| `n` | Next page (10 contacts per page) |
-| `p` | Previous page |
-| `Enter` | Select contact or send message |
-| `Tab` | Focus input area |
-| `Esc` | Exit input mode |
-| `Ctrl+C` / `q` | Quit application |
+| `j` / `k` | Next / previous chat (opens it) |
+| `n` / `p` | Next / previous page (up to 10 chats per page) |
+| `1` / `2` / `3` | All chats / direct messages / groups |
+| `u` | Toggle unread-only |
+| `o` | Cycle sort: recent → unread first → A–Z |
+| `r` | Reload chats and the open conversation |
+| `Ctrl+K` or `/` | Fuzzy finder (chats and messages) |
+| `F2` | Colour theme picker (`↑↓` preview, `Enter` save, `Esc` cancel) |
+| `Enter` / `Tab` | Write in the open chat |
+| `q` / `Ctrl+C` | Quit |
+
+**Conversation**
+
+| Key | Action |
+|-----|--------|
+| `Enter` | Send (quoting the picked message, if any) |
+| `Esc` | Clear the picked message, then leave the message box (draft is kept) |
+| `Ctrl+↑` / `Ctrl+↓` | Pick an older / newer message to reply to (`Alt+↑/↓` too; `K`/`J` outside the message box) |
+| `d` | Download media from the picked message, or the latest media message |
+| `Ctrl+O` | Open the downloaded file |
+| `↑` / `↓`, `PgUp` / `PgDn`, `Ctrl+U` / `Ctrl+D`, `Home` / `End` | Scroll the transcript (outside the message box) |
+
+> macOS uses `Ctrl+↑/↓` for Mission Control by default. Use `Alt+↑/↓` or `K`/`J` instead.
 
 ## 📁 Project Structure
 
@@ -172,12 +215,10 @@ With 537 chats available:
 - **Press 'p'** → Previous page
 - **Press 'j'/'k'** → Navigate within current page
 
-### Graceful Fallback
+### When the bridge is not running
 
-If bridge is unavailable:
-- WaTUI falls back to sample data
-- Prevents UI crash
-- Shows status "🟡 Loading..." or "🔴 Disconnected"
+WaTUI stays on the login screen, shows the bridge error, and retries every few seconds. As
+soon as the bridge answers, the chat list loads and live updates start.
 
 ## 🔧 Tech Stack
 
@@ -251,8 +292,10 @@ CGO_ENABLED=0 go build -gcflags="all=-N -l" -o watui ./cmd/watui
 
 ## 🐛 Known Limitations
 
-- Media messages show as `[IMAGE]` placeholders (TODO)
-- Message search functionality pending
+- The bridge keeps and serves only the last two hours of messages, so search and replies cover that window
+- Typing indicators and presence are not shown yet
+- Read receipts are sent for direct chats only (group receipts need each sender's full JID)
+- Media sent from WaTUI itself is not supported yet (download only)
 - Status updates in beta
 - Voice/video calls not supported
 
@@ -290,4 +333,4 @@ See [LICENSE](LICENSE) file for details
 
 ---
 
-**Status**: Active Development | **Architecture**: Bridge Mode (REST API) | **Last Updated**: 2026-01-25
+**Status**: Active Development | **Architecture**: Bridge Mode (REST API) | **Last Updated**: 2026-12-24

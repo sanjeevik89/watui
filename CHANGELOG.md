@@ -2,6 +2,35 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.7.0] - 2026-12-24
+
+### Added - use cases ported from gtchakama/wa-tui
+
+- **Fuzzy finder** (`Ctrl+K` or `/`) over every chat and the open chat's messages; all terms must match
+- **Chat list views**: `1`/`2`/`3` all/direct/groups, `u` unread only, `o` sort (recent / unread first / A–Z), `r` reload
+- **Live updates** by polling the bridge's new `/api/updates` feed; unread badges and total
+- **Notifications**: sound and desktop notification for new messages in other chats
+  (`WATUI_NO_SOUND`, `WATUI_NO_DESKTOP_NOTIFY`, `WATUI_SOUND`)
+- **Quoted replies**: `Ctrl+↑/↓` (`Alt+↑/↓`, `K`/`J`) pick a message; sends with `reply_to_id`
+- **Per-chat drafts**
+- **Media**: placeholders, `d` downloads to `~/Downloads/watui` (`WATUI_DOWNLOAD_DIR`), `Ctrl+O` opens
+- **Colour themes** (`F2`) with live preview, saved to `~/.watui/settings.json`
+- **Mark as read** when you open a chat to type
+- Bridge: `/api/updates`, `/api/read`, `reply_to_id` on `/api/send`; `/api/chats` now ordered newest first
+  with previews and unread counts; `/api/messages` returns IDs and media metadata; additive schema migration
+- GitHub Actions workflow running vet, tests and builds for the TUI and the bridge
+
+### Fixed
+
+- `cmd/watui/main.go` was missing from the repository: the `.gitignore` pattern `watui` matched the directory
+- Typing `q` in the message box quit the app
+- The chat pane could not scroll (it was reset to the bottom on every frame)
+- Selecting a chat on page 2 or later opened the wrong chat
+- The layout was taller than the terminal; the sidebar page size now adapts to the window height
+- `/api/chats` returned chats in random order, capped at 20, with JSON field names the client did not read
+- Messages sent from WaTUI disappeared from history (the bridge now stores them)
+- Offline sample data no longer pretends to be an authenticated session
+
 ## [0.6.0] - 2026-01-25
 
 ### Changed - Professional UI Overhaul
