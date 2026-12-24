@@ -14,10 +14,10 @@ A high-fidelity, cross-platform Terminal User Interface (TUI) for WhatsApp, opti
 - **Chat list views**: `1`/`2`/`3` all / direct / groups, `u` unread only, `o` sort (recent → unread first → A–Z)
 - **Live updates**: new messages appear without restarting; unread badges and a total in the status bar
 - **Notifications**: a sound and a desktop notification for new messages in chats you are not viewing (macOS, Linux, Windows)
-- **Quoted replies**: `Ctrl+↑`/`Ctrl+↓` (or `Alt+↑`/`Alt+↓`, `K`/`J`) pick a message, then send to reply to it
+- **Quoted replies**: `↑`/`↓` while typing (or `K`/`J` while browsing) pick a message, then send to reply to it
 - **Per-chat drafts**: unsent text is kept when you switch chats
 - **Media**: photos, videos, voice notes and documents appear as cards in the chat; `d` downloads to `~/Downloads/watui/`, `Ctrl+O` opens the file
-- **Colour themes** (`F2`): Midnight (default), WhatsApp dark, Ocean, Matrix, Amber, Nord and Paper (light), saved to `~/.watui/settings.json`
+- **Colour themes** (`t`): Midnight (default), WhatsApp dark, Ocean, Matrix, Amber, Nord and Paper (light), saved to `~/.watui/settings.json`
 - **Read receipts**: opening a chat to type marks it read (direct chats; can be turned off on the bridge)
 
 ### Core
@@ -27,7 +27,8 @@ A high-fidelity, cross-platform Terminal User Interface (TUI) for WhatsApp, opti
 - **QR Code Authentication**: Secure login via WhatsApp Bridge
 - **Pagination**: as many chats per page as the window fits, navigate with `n`/`p`
 - **Terminal-First Design**: Full-featured WhatsApp client in your terminal
-- **Vim Keybindings**: Navigate with `j`/`k`, pagination with `n`/`p`
+- **Works on any keyboard**: every shortcut uses keys that Chromebook, Mac, Windows and compact (75%, 65%)
+  keyboards all have; arrows or `j`/`k` to move, `n`/`p` for pages
 - **Message History**: Load and display real conversation history
 - **Contact Management**: Browse paginated contact list
 - **Group Chats**: Support for group conversations
@@ -44,7 +45,7 @@ A high-fidelity, cross-platform Terminal User Interface (TUI) for WhatsApp, opti
   filter tabs and the sort order in the header; the cursor row is highlighted.
 - **Conversation**: message bubbles (yours on the right) with time and delivery ticks, day
   separators, sender names in groups, quoted replies, and media cards with a download hint.
-- **Overlays**: search (`Ctrl+K`), the theme picker with live preview (`F2`) and every shortcut
+- **Overlays**: search (`/` or `Ctrl+K`), the theme picker with live preview (`t`) and every shortcut
   (`?`) open over the chat.
 - **Any size**: from 60×18 up; tests check every screen at 80×24 through 160×48.
 
@@ -182,34 +183,48 @@ GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -o watui.exe ./cmd/watui
 
 ## ⌨️ Keyboard Shortcuts
 
-**Chat list**
+Every shortcut uses keys that Chromebook, Mac, Windows and compact (75%, 65%) keyboards all have:
+letters, `Space`, `Enter`, `Esc`, `Tab`, the arrows and `Ctrl`+letter. Nothing needs F-keys, `PgUp`/`PgDn`,
+`Home`/`End`, `Alt` or `Ctrl`+arrows. Press `?` in the app for the list.
+
+**Browsing** (the message box is closed)
 
 | Key | Action |
 |-----|--------|
-| `j` / `k` | Next / previous chat (opens it) |
-| `n` / `p` | Next / previous page |
+| `↑` / `↓` or `k` / `j` | Previous / next chat (opens it) |
+| `n` / `p` | Next / previous page of chats |
 | `1` / `2` / `3` | All chats / direct messages / groups |
 | `u` | Toggle unread-only |
 | `o` | Cycle sort: recent → unread first → A–Z |
 | `r` | Reload chats and the open conversation |
-| `Ctrl+K` or `/` | Fuzzy finder (chats and messages) |
-| `F2` | Colour theme picker (`↑↓` preview, `Enter` save, `Esc` cancel) |
 | `Enter` / `Tab` | Write in the open chat |
+| `Space` / `b` | Scroll the open chat a page down / up |
+| `Ctrl+D` / `Ctrl+U` | Scroll half a page down / up |
+| `g` / `G` | Jump to the oldest / newest message |
+| `K` / `J` | Pick an older / newer message to reply to |
+| `d` | Download media from the picked message, or the latest media message |
+| `Ctrl+O` | Open the downloaded file |
+| `Esc` | Clear the picked message |
+| `/` or `Ctrl+K` | Fuzzy finder (chats and messages) |
+| `t` | Colour theme picker (`↑↓` preview, `Enter` save, `Esc` cancel) |
 | `?` | All keyboard shortcuts |
 | `q` / `Ctrl+C` | Quit |
 
-**Conversation**
+**Writing** (in the message box)
 
 | Key | Action |
 |-----|--------|
 | `Enter` | Send (quoting the picked message, if any) |
-| `Esc` | Clear the picked message, then leave the message box (draft is kept) |
-| `Ctrl+↑` / `Ctrl+↓` | Pick an older / newer message to reply to (`Alt+↑/↓` too; `K`/`J` outside the message box) |
-| `d` | Download media from the picked message, or the latest media message |
+| `↑` / `↓` | Pick an older / newer message to reply to |
+| `Esc` | Clear the picked message, then leave the message box (the draft is kept) |
+| `Ctrl+K` | Fuzzy finder |
 | `Ctrl+O` | Open the downloaded file |
-| `↑` / `↓`, `PgUp` / `PgDn`, `Ctrl+U` / `Ctrl+D`, `Home` / `End` | Scroll the transcript (outside the message box) |
+| `Ctrl+C` | Quit |
 
-> macOS uses `Ctrl+↑/↓` for Mission Control by default. Use `Alt+↑/↓` or `K`/`J` instead.
+**Optional keys.** If your keyboard has them, these also work: `F2` (theme picker), `PgUp` / `PgDn` (page),
+`Home` / `End` (oldest / newest), and `Ctrl+↑/↓` or `Alt+↑/↓` (pick a message, also while writing). They are only
+extras because Chromebooks have no F-keys, `PgUp`/`PgDn` or `Home`/`End`; compact keyboards and Mac laptops hide
+them behind `Fn`; macOS uses `Ctrl+↑/↓` for Mission Control; and ChromeOS can turn `Alt+↑/↓` into `PgUp`/`PgDn`.
 
 ## 📁 Project Structure
 

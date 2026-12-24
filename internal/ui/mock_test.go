@@ -157,7 +157,7 @@ func TestMockBridgeConversationFlow(t *testing.T) {
 	assert.Equal(t, 0, h.bridge.Unread("15550100101@s.whatsapp.net"))
 
 	// Reply to the newest message; the bridge gets reply_to_id, then auto-replies
-	h.keys("ctrl+up")
+	h.keys("up")
 	assert.Contains(t, h.view(), "Replying to")
 	h.typeText("Sure, I'll tell him")
 	h.keys("enter")
@@ -203,13 +203,13 @@ func TestEveryScreenFitsWithMockData(t *testing.T) {
 			screens := map[string]string{"welcome": h.view()}
 			h.open("Platform Team")
 			screens["group"] = h.view()
-			h.keys("tab", "ctrl+up")
+			h.keys("tab", "up")
 			h.typeText("On it — will post the retro notes after")
 			screens["replying"] = h.view()
 			h.keys("ctrl+k")
 			h.typeText("ro")
 			screens["search"] = h.view()
-			h.keys("esc", "esc", "esc", "f2")
+			h.keys("esc", "esc", "esc", "t")
 			screens["themes"] = h.view()
 			h.keys("esc", "?")
 			screens["help"] = h.view()
@@ -241,7 +241,7 @@ func TestRenderSnapshots(t *testing.T) {
 		require.NoError(t, os.WriteFile(filepath.Join(dir, name+".ans"), []byte(h.view()), 0o644))
 	}
 	theme := func(h *harness, id string) {
-		h.keys("f2")
+		h.keys("t")
 		for Palettes[h.m.picker.selected].ID != id {
 			h.keys("j")
 		}
@@ -252,7 +252,7 @@ func TestRenderSnapshots(t *testing.T) {
 	write("01-welcome", h)
 	h.open("Priya Raman")
 	write("02-direct-chat", h)
-	h.keys("tab", "ctrl+up")
+	h.keys("tab", "up")
 	h.typeText("Sure, I'll tell him tonight")
 	write("03-replying", h)
 	h.keys("esc", "esc")
@@ -261,7 +261,7 @@ func TestRenderSnapshots(t *testing.T) {
 	h.keys("ctrl+k")
 	h.typeText("ro")
 	write("05-search", h)
-	h.keys("esc", "f2", "j")
+	h.keys("esc", "t", "j")
 	write("06-theme-picker", h)
 	h.keys("esc", "?")
 	write("07-help", h)
@@ -270,6 +270,8 @@ func TestRenderSnapshots(t *testing.T) {
 	small := newHarness(t, 80, 24)
 	small.open("Marcus Chen")
 	write("08-80x24", small)
+	small.keys("?")
+	write("08-help-80x24", small)
 
 	for _, id := range []string{"whatsapp", "nord", "paper"} {
 		th := newHarness(t, 120, 34)

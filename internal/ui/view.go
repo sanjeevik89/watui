@@ -532,13 +532,14 @@ func (m Model) keyHints() []keyHint {
 	case m.picker.open:
 		return []keyHint{{"↑/↓", "preview"}, {"enter", "apply"}, {"esc", "cancel"}}
 	case m.mode == "input":
-		return []keyHint{{"enter", "send"}, {"esc", "back"}, {"ctrl+↑/↓", "reply to"}, {"ctrl+k", "search"}, {"ctrl+o", "open file"}}
+		return []keyHint{{"enter", "send"}, {"esc", "back"}, {"↑/↓", "reply to"}, {"ctrl+k", "search"}, {"ctrl+o", "open file"}}
+	// Hints that don't fit are dropped from the end, so "? help" comes early
 	case m.activeChat != "":
-		return []keyHint{{"tab", "write"}, {"j/k", "chats"}, {"↑/↓", "scroll"}, {"K/J", "reply to"},
-			{"d", "download"}, {"ctrl+k", "search"}, {"?", "help"}, {"q", "quit"}}
+		return []keyHint{{"tab", "write"}, {"↑/↓", "chats"}, {"space/b", "scroll"}, {"?", "help"},
+			{"K/J", "reply to"}, {"d", "download"}, {"/", "search"}, {"t", "theme"}, {"q", "quit"}}
 	default:
-		return []keyHint{{"j/k", "move"}, {"enter", "open"}, {"ctrl+k", "search"}, {"1/2/3", "filter"},
-			{"u", "unread"}, {"o", "sort"}, {"f2", "theme"}, {"?", "help"}, {"q", "quit"}}
+		return []keyHint{{"↑/↓", "move"}, {"enter", "open"}, {"/", "search"}, {"t", "theme"}, {"?", "help"},
+			{"1/2/3", "filter"}, {"u", "unread"}, {"o", "sort"}, {"q", "quit"}}
 	}
 }
 
@@ -761,8 +762,8 @@ func (m Model) renderWelcome() string {
 	)
 	var keys []string
 	for _, k := range []keyHint{
-		{"j / k", "move between chats"}, {"enter", "open a chat"}, {"ctrl+k", "search everything"},
-		{"f2", "change the theme"}, {"?", "all shortcuts"},
+		{"↑ / ↓", "move between chats"}, {"enter", "open a chat"}, {"/", "search everything"},
+		{"t", "change the theme"}, {"?", "all shortcuts"},
 	} {
 		keys = append(keys, st.key.Render(fmt.Sprintf("%-8s", k.key))+st.muted.Render(k.label))
 	}
@@ -843,36 +844,48 @@ func (m Model) renderPicker() string {
 	return st.modal.Width(inner + 4).Render(strings.Join(lines, "\n"))
 }
 
+// helpSections lists only keys that every keyboard has (Chromebook, Mac,
+// Windows, compact 75% and 65% boards); helpExtras names the optional ones.
 var helpSections = []struct {
 	title string
 	keys  []keyHint
 }{
-	{"Chats", []keyHint{{"j / k", "next / previous chat"}, {"n / p", "next / previous page"},
-		{"1 2 3", "all / direct / groups"}, {"u", "unread only"}, {"o", "sort order"}, {"r", "reload"}}},
-	{"Conversation", []keyHint{{"tab", "write a message"}, {"esc", "stop writing"}, {"↑ ↓ pgup pgdn", "scroll"},
-		{"home / end", "oldest / newest"}, {"K / J", "pick a message to reply to"}, {"d", "download media"},
-		{"ctrl+o", "open the download"}}},
-	{"Anywhere", []keyHint{{"ctrl+k  /", "search"}, {"f2", "theme"}, {"?", "this help"}, {"q", "quit (not while typing)"},
-		{"ctrl+c", "quit"}}},
+	{"Chats", []keyHint{{"↑ ↓  k j", "previous / next chat"}, {"n / p", "next / previous page"},
+		{"1 2 3", "all, direct, groups"}, {"u", "unread only"}, {"o", "sort order"}, {"r", "reload"}}},
+	{"Conversation", []keyHint{{"tab  enter", "write a message"}, {"space / b", "page down / up"},
+		{"ctrl+d / u", "half page down / up"}, {"g / G", "oldest / newest"},
+		{"K / J", "choose what to reply to"}, {"d", "download media"}, {"ctrl+o", "open the download"}}},
+	{"General", []keyHint{{"/", "search"}, {"t", "theme"}, {"?", "this help"}, {"q", "quit"},
+		{"ctrl+c", "quit, anytime"}}},
+	{"Writing", []keyHint{{"enter", "send"}, {"↑ / ↓", "choose what to reply to"},
+		{"esc", "cancel the reply, then stop"}, {"ctrl+k", "search"}}},
 }
+
+const helpExtras = "f2, pgup/pgdn, home/end and ctrl+↑/↓ also work"
 
 func (m Model) renderHelp(d layoutDims) string {
 	section := func(i int) string {
 		s := helpSections[i]
+		keyW := 0
+		for _, k := range s.keys {
+			keyW = max(keyW, ansi.StringWidth(k.key))
+		}
 		rows := []string{st.accent.Bold(true).Render(s.title)}
 		for _, k := range s.keys {
-			rows = append(rows, st.key.Render(fmt.Sprintf("%-15s", k.key))+st.text.Render(k.label))
+			pad := keyW + 3 - ansi.StringWidth(k.key)
+			rows = append(rows, st.key.Render(k.key+strings.Repeat(" ", pad))+st.text.Render(k.label))
 		}
 		return strings.Join(rows, "\n")
 	}
-	var body string
-	if d.width >= 100 {
-		left := lipgloss.JoinVertical(lipgloss.Left, section(0), "", section(2))
-		body = lipgloss.JoinHorizontal(lipgloss.Top, left, "      ", section(1))
-	} else {
-		body = lipgloss.JoinVertical(lipgloss.Left, section(0), "", section(1), "", section(2))
+	render := func(body string) string {
+		return st.modal.Render(st.bold.Render("Keyboard shortcuts") + "\n\n" + body + "\n\n" + st.muted.Render(helpExtras))
 	}
-	return st.modal.Render(st.bold.Render("Keyboard shortcuts") + "\n\n" + body)
+	left := lipgloss.JoinVertical(lipgloss.Left, section(0), "", section(2))
+	right := lipgloss.JoinVertical(lipgloss.Left, section(1), "", section(3))
+	if box := render(lipgloss.JoinHorizontal(lipgloss.Top, left, "    ", right)); lipgloss.Width(box) <= d.width {
+		return box
+	}
+	return render(lipgloss.JoinVertical(lipgloss.Left, section(0), "", section(1), "", section(3), "", section(2)))
 }
 
 // ---- login ----

@@ -123,7 +123,7 @@ type finderState struct {
 	returnMode string
 }
 
-// themePickerState backs the colour theme modal (F2).
+// themePickerState backs the colour theme modal (t, or F2).
 type themePickerState struct {
 	open     bool
 	selected int
@@ -172,7 +172,7 @@ type Model struct {
 
 	// Conversation state
 	drafts       map[string]string // unsent input per chat, restored when you come back
-	replyToID    string            // message quoted by the next send (Ctrl+↑/↓ to pick)
+	replyToID    string            // message quoted by the next send (↑/↓ while typing, K/J otherwise)
 	highlightID  string            // message highlighted by a finder jump
 	scrollToID   string            // one-shot: scroll this message into view
 	followBottom bool              // keep the transcript pinned to the newest message
@@ -779,13 +779,39 @@ func splitUpdates(msgs []types.Message, activeChat string, now time.Time) (activ
 }
 
 // ---- keys ----
+//
+// Every action has a key that Chromebook, Mac, Windows and compact (75%, 65%)
+// keyboards all have: letters, space, Enter, Esc, Tab, the arrows and
+// Ctrl+letter. F2, PgUp/PgDn, Home/End and Ctrl/Alt+arrows are only extras:
+// Chromebooks have no F-keys, PgUp/PgDn or Home/End, compact keyboards and Mac
+// laptops hide them behind Fn, macOS takes Ctrl+↑/↓ for Mission Control and
+// ChromeOS can turn Alt+↑/↓ into PgUp/PgDn.
+//
+//	browsing  ↑/↓ j/k chats · space/b page · ctrl+d/u half page · g/G oldest/newest
+//	          K/J pick a message · tab/enter write · / search · t theme · ? help · q quit
+//	writing   enter send · ↑/↓ pick the message to reply to · esc back
 
+// isOlderKey picks an older message to reply to: ↑ while typing (the message
+// box is one line, so ↑/↓ have nothing else to do there), K outside it.
 func isOlderKey(key, mode string) bool {
-	return key == "ctrl+up" || key == "alt+up" || (mode != "input" && key == "K")
+	return pickKey(key, mode, "up", "K")
 }
 
+// isNewerKey picks a newer message to reply to: ↓ while typing, J outside it.
 func isNewerKey(key, mode string) bool {
-	return key == "ctrl+down" || key == "alt+down" || (mode != "input" && key == "J")
+	return pickKey(key, mode, "down", "J")
+}
+
+func pickKey(key, mode, arrow, letter string) bool {
+	switch key {
+	case "ctrl+" + arrow, "alt+" + arrow:
+		return true
+	case arrow:
+		return mode == "input"
+	case letter:
+		return mode != "input"
+	}
+	return false
 }
 
 func (m Model) handleKeyPress(msg tea.KeyMsg) (Model, tea.Cmd) {
@@ -879,13 +905,16 @@ func (m Model) handleNormalKey(key string) (Model, tea.Cmd) {
 	case "?":
 		m.help = true
 
-	case "j":
+	case "t":
+		return m.openPicker(), nil
+
+	case "j", "down":
 		if m.sidebar.selectedIdx < len(visible)-1 {
 			m.sidebar.selectedIdx++
 			return m, m.selectContact()
 		}
 
-	case "k":
+	case "k", "up":
 		if m.sidebar.selectedIdx > 0 {
 			m.sidebar.selectedIdx--
 			return m, m.selectContact()
@@ -936,33 +965,30 @@ func (m Model) handleNormalKey(key string) (Model, tea.Cmd) {
 		m.replyToID = ""
 		m.highlightID = ""
 
-	case "pagedown", "ctrl+d":
-		m.chatPane.LineDown(3)
+	// Scrolling the open chat needs no PgUp/PgDn or Home/End keys
+	case " ", "pgdown":
+		m.chatPane.PageDown()
 		m.followBottom = m.chatPane.AtBottom()
 
-	case "pageup", "ctrl+u":
-		m.chatPane.LineUp(3)
+	case "b", "pgup":
+		m.chatPane.PageUp()
 		m.followBottom = false
 
-	case "end":
+	case "ctrl+d":
+		m.chatPane.HalfPageDown()
+		m.followBottom = m.chatPane.AtBottom()
+
+	case "ctrl+u":
+		m.chatPane.HalfPageUp()
+		m.followBottom = false
+
+	case "G", "end":
 		m.chatPane.GotoBottom()
 		m.followBottom = true
 
-	case "home":
+	case "g", "home":
 		m.chatPane.GotoTop()
 		m.followBottom = false
-
-	case "up":
-		if m.activeChat != "" {
-			m.chatPane.LineUp(1)
-			m.followBottom = false
-		}
-
-	case "down":
-		if m.activeChat != "" {
-			m.chatPane.LineDown(1)
-			m.followBottom = m.chatPane.AtBottom()
-		}
 
 	case "enter", "tab":
 		var cmd tea.Cmd
@@ -1192,7 +1218,7 @@ func (m *Model) downloadCmd() tea.Cmd {
 	}
 	target, ok := m.mediaTarget()
 	if !ok {
-		m.flash = "No media in this chat (Ctrl+↑ to pick a message)"
+		m.flash = "No media in this chat (K to pick a message)"
 		return nil
 	}
 	if path, done := m.mediaPaths[target.ID]; done {
@@ -1379,7 +1405,7 @@ func (m Model) handlePickerKey(key string) (Model, tea.Cmd) {
 		} else {
 			m.flash = "✓ Theme " + p.Label
 		}
-	case "esc", "f2", "q":
+	case "esc", "f2", "t", "q":
 		ApplyPalette(PaletteByID(m.themeID)) // revert the preview
 		m.picker.open = false
 	}

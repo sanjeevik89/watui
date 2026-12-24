@@ -51,7 +51,13 @@ func key(s string) tea.KeyMsg {
 	special := map[string]tea.KeyType{
 		"enter": tea.KeyEnter, "esc": tea.KeyEsc, "tab": tea.KeyTab, "up": tea.KeyUp, "down": tea.KeyDown,
 		"ctrl+k": tea.KeyCtrlK, "ctrl+o": tea.KeyCtrlO, "ctrl+up": tea.KeyCtrlUp, "ctrl+down": tea.KeyCtrlDown,
-		"f2": tea.KeyF2,
+		"f2": tea.KeyF2, "pgup": tea.KeyPgUp, "pgdown": tea.KeyPgDown, "home": tea.KeyHome, "end": tea.KeyEnd,
+		"ctrl+u": tea.KeyCtrlU, "ctrl+d": tea.KeyCtrlD, "space": tea.KeySpace,
+	}
+	if arrow, ok := strings.CutPrefix(s, "alt+"); ok {
+		k := key(arrow)
+		k.Alt = true
+		return k
 	}
 	if t, ok := special[s]; ok {
 		return tea.KeyMsg{Type: t}
@@ -155,15 +161,15 @@ func TestReplyPickMovesAndClears(t *testing.T) {
 	msgs := m.messages[m.activeChat]
 	require.NotEmpty(t, msgs)
 
-	m = press(m, "ctrl+up")
+	m = press(m, "K")
 	assert.Equal(t, msgs[len(msgs)-1].ID, m.replyToID, "first pick is the newest message")
-	m = press(m, "ctrl+up")
+	m = press(m, "K")
 	assert.Equal(t, msgs[len(msgs)-2].ID, m.replyToID)
-	m = press(m, "ctrl+down", "ctrl+down")
+	m = press(m, "J", "J")
 	assert.Equal(t, "", m.replyToID, "moving past the newest clears the pick")
 
 	// In the message box Esc clears the quote before leaving the box
-	m = press(m, "tab", "ctrl+up")
+	m = press(m, "tab", "up")
 	assert.Contains(t, m.View(), "Replying to")
 	m = press(m, "esc")
 	assert.Equal(t, "", m.replyToID)
@@ -198,14 +204,115 @@ func TestFinderSelectsChatHiddenByFilter(t *testing.T) {
 func TestThemePickerPreviewsSavesAndReverts(t *testing.T) {
 	m := readyModel(t, 100, 30)
 
-	m = press(m, "f2", "down", "esc")
+	m = press(m, "t", "down", "esc")
 	assert.Equal(t, DefaultPaletteID, theme.ID, "Esc reverts the preview")
 	assert.Equal(t, DefaultPaletteID, m.themeID)
 
-	m = press(m, "f2", "down", "enter")
+	m = press(m, "t", "down", "enter")
 	assert.Equal(t, Palettes[1].ID, m.themeID)
 	assert.Equal(t, Palettes[1].ID, theme.ID)
 	assert.Equal(t, Palettes[1].ID, config.LoadSettings(m.settingsPath).Theme)
+}
+
+// Every action has a key that Chromebook, Mac, Windows and compact (75%)
+// keyboards all have, so nothing needs F-keys, PgUp/PgDn, Home/End or
+// Ctrl/Alt+arrows.
+func TestShortcutsWorkOnEveryKeyboard(t *testing.T) {
+	m := press(readyModel(t, 80, 14), "t")
+	require.True(t, m.picker.open, "t opens the theme picker")
+	m = press(m, "t")
+	require.False(t, m.picker.open, "t closes it again")
+
+	// ↑ / ↓ move between chats, like j / k
+	visible := m.visibleChats()
+	m = press(m, "down")
+	assert.Equal(t, visible[1].JID, m.activeChat)
+	m = press(m, "down", "up")
+	assert.Equal(t, visible[1].JID, m.activeChat)
+	m = press(m, "up", "up")
+	assert.Equal(t, visible[0].JID, m.activeChat)
+	assert.Equal(t, 0, m.sidebar.selectedIdx, "↑ stops at the first chat")
+	m = press(m, "down")
+
+	msgs := m.messages[m.activeChat]
+	require.GreaterOrEqual(t, len(msgs), 2)
+	require.Greater(t, m.chatPane.TotalLineCount(), 2*m.chatPane.Height, "the transcript must scroll")
+
+	// space / b page, ctrl+d / ctrl+u half page, g / G jump to either end
+	m = press(m, "b")
+	assert.False(t, m.chatPane.AtBottom(), "b pages up")
+	assert.False(t, m.followBottom)
+	up := m.chatPane.YOffset
+	m = press(m, "ctrl+u")
+	assert.Less(t, m.chatPane.YOffset, up, "ctrl+u goes up half a page")
+	assert.GreaterOrEqual(t, m.chatPane.YOffset, up-m.chatPane.Height/2)
+	m = press(m, "g")
+	assert.True(t, m.chatPane.AtTop())
+	m = press(m, "ctrl+d")
+	assert.Equal(t, m.chatPane.Height/2, m.chatPane.YOffset, "ctrl+d goes down half a page")
+	m = press(m, "space")
+	assert.Equal(t, m.chatPane.Height/2+m.chatPane.Height, m.chatPane.YOffset, "space pages down")
+	m = press(m, "G")
+	assert.True(t, m.chatPane.AtBottom())
+	assert.True(t, m.followBottom)
+
+	// While typing, ↑ / ↓ pick the message to reply to and type nothing
+	m = press(m, "tab", "up", "up")
+	assert.Equal(t, "input", m.mode)
+	assert.Equal(t, msgs[len(msgs)-2].ID, m.replyToID)
+	assert.Equal(t, "", m.input.Value())
+	m = press(m, "down")
+	assert.Equal(t, msgs[len(msgs)-1].ID, m.replyToID)
+	m = press(m, "down")
+	assert.Equal(t, "", m.replyToID, "moving past the newest clears the pick")
+
+	// Hints only advertise keys every keyboard has
+	for name, view := range map[string]string{
+		"list":   press(readyModel(t, 160, 30)).View(),
+		"chat":   press(readyModel(t, 160, 30), "j").View(),
+		"typing": press(readyModel(t, 160, 30), "j", "tab").View(),
+	} {
+		lines := strings.Split(view, "\n")
+		footer := lines[len(lines)-1]
+		for _, extra := range []string{"f2", "ctrl+↑", "alt+", "pgup", "pgdn", "home"} {
+			assert.NotContains(t, footer, extra, "%s footer", name)
+		}
+	}
+	for name, m := range map[string]Model{"list": readyModel(t, 80, 24), "chat": press(readyModel(t, 80, 24), "j")} {
+		lines := strings.Split(m.View(), "\n")
+		assert.Contains(t, lines[len(lines)-1], "? help", "%s footer at 80 columns", name)
+	}
+	help := press(readyModel(t, 80, 24), "?").View()
+	for _, want := range []string{"space / b", "ctrl+d / u", "g / G", "↑ ↓  k j", helpExtras} {
+		assert.Contains(t, help, want)
+	}
+}
+
+// The F-key, PgUp/PgDn, Home/End and Ctrl/Alt+arrow forms still work as extras.
+func TestOptionalKeysStillWork(t *testing.T) {
+	m := press(readyModel(t, 80, 14), "f2")
+	require.True(t, m.picker.open)
+	m = press(m, "f2", "j")
+	require.False(t, m.picker.open)
+	msgs := m.messages[m.activeChat]
+
+	m = press(m, "pgup")
+	assert.False(t, m.chatPane.AtBottom(), "pgup pages up")
+	assert.False(t, m.followBottom)
+	m = press(m, "home")
+	assert.True(t, m.chatPane.AtTop())
+	m = press(m, "pgdown")
+	assert.Equal(t, m.chatPane.Height, m.chatPane.YOffset, "pgdown pages down")
+	m = press(m, "end")
+	assert.True(t, m.chatPane.AtBottom())
+	assert.True(t, m.followBottom)
+
+	m = press(m, "ctrl+up")
+	assert.Equal(t, msgs[len(msgs)-1].ID, m.replyToID)
+	m = press(m, "tab", "alt+up")
+	assert.Equal(t, msgs[len(msgs)-2].ID, m.replyToID)
+	m = press(m, "ctrl+down", "alt+down")
+	assert.Equal(t, "", m.replyToID)
 }
 
 func TestSavedThemeIsAppliedOnStartup(t *testing.T) {
@@ -349,14 +456,14 @@ func TestLayoutFitsTheTerminal(t *testing.T) {
 	for _, size := range [][2]int{{80, 24}, {100, 30}, {140, 45}} {
 		w, h := size[0], size[1]
 		t.Run(fmt.Sprintf("%dx%d", w, h), func(t *testing.T) {
-			m := press(readyModel(t, w, h), "j", "tab", "ctrl+up")
+			m := press(readyModel(t, w, h), "j", "tab", "up")
 			next, _ := m.Update(mediaDownloadedMsg{msgID: "x", path: "/tmp/a.jpg"}) // sets a flash line
 			m = next.(Model)
 			require.NotEmpty(t, m.flash)
 			for name, view := range map[string]string{
 				"chat":   m.View(),
 				"finder": press(m, "ctrl+k").View(),
-				"picker": press(m, "esc", "esc", "f2").View(),
+				"picker": press(m, "esc", "esc", "t").View(),
 				"help":   press(m, "esc", "esc", "?").View(),
 				"list":   press(m, "esc", "esc", "esc").View(),
 			} {
