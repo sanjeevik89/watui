@@ -212,7 +212,7 @@ letters, `Space`, `Enter`, `Esc`, `Tab`, the arrows and `Ctrl`+letter. Nothing n
 |-----|--------|
 | `↑` / `↓` or `k` / `j` | Previous / next chat (opens it) |
 | `n` / `p` | Next / previous page of chats |
-| `1` / `2` / `3` | All chats / direct messages / groups |
+| `1` / `2` / `3` / `4` | All chats (without status updates) / direct messages / groups / status updates |
 | `u` | Toggle unread-only |
 | `o` | Cycle sort: recent → unread first → A–Z |
 | `r` | Reload chats and the open conversation |

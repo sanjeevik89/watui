@@ -7,13 +7,14 @@ import (
 	"github.com/sanjeevik89/watui/pkg/types"
 )
 
-// ChatFilter limits the chat list to a kind of chat (keys 1/2/3).
+// ChatFilter limits the chat list to a kind of chat (keys 1-4).
 type ChatFilter int
 
 const (
-	FilterAll ChatFilter = iota
-	FilterDirect
-	FilterGroups
+	FilterAll    ChatFilter = iota // every chat except status updates
+	FilterDirect                   // direct chats
+	FilterGroups                   // groups
+	FilterStatus                   // status updates
 )
 
 func (f ChatFilter) String() string {
@@ -22,9 +23,58 @@ func (f ChatFilter) String() string {
 		return "Direct"
 	case FilterGroups:
 		return "Groups"
+	case FilterStatus:
+		return "Status"
 	default:
 		return "All"
 	}
+}
+
+// filterKeys maps the number keys to the chat filters.
+var filterKeys = map[string]ChatFilter{"1": FilterAll, "2": FilterDirect, "3": FilterGroups, "4": FilterStatus}
+
+// statusChatJID is the chat WhatsApp delivers status updates in. Each message
+// in it is someone's status; none of them is a conversation with you.
+const statusChatJID = "status@broadcast"
+
+// isStatusChat reports the status updates chat.
+func isStatusChat(jid string) bool { return jid == statusChatJID }
+
+// manyAuthors reports chats whose messages come from different people, so each
+// message is shown with its author: groups and status updates.
+func manyAuthors(c types.Contact) bool { return c.IsGroup || isStatusChat(c.JID) }
+
+// chatKind names a chat's kind: "direct", "group" or "status".
+func chatKind(c types.Contact) string {
+	switch {
+	case isStatusChat(c.JID):
+		return "status"
+	case c.IsGroup:
+		return "group"
+	}
+	return "direct"
+}
+
+// kindTag is the short kind shown next to a chat's name: dm, grp or status.
+func kindTag(c types.Contact) string {
+	switch {
+	case isStatusChat(c.JID):
+		return "status"
+	case c.IsGroup:
+		return "grp"
+	}
+	return "dm"
+}
+
+// kindLabel is a chat's kind as the side panes spell it out.
+func kindLabel(c types.Contact) string {
+	switch {
+	case isStatusChat(c.JID):
+		return "status updates"
+	case c.IsGroup:
+		return "group"
+	}
+	return "direct message"
 }
 
 // ChatSort orders the chat list (key o cycles through them).
@@ -63,11 +113,24 @@ type ChatListOptions struct {
 func FilterSortChats(contacts []types.Contact, opts ChatListOptions) []types.Contact {
 	out := make([]types.Contact, 0, len(contacts))
 	for _, c := range contacts {
-		if opts.Filter == FilterDirect && c.IsGroup {
-			continue
-		}
-		if opts.Filter == FilterGroups && !c.IsGroup {
-			continue
+		status := isStatusChat(c.JID)
+		switch opts.Filter {
+		case FilterAll:
+			if status {
+				continue
+			}
+		case FilterDirect:
+			if c.IsGroup || status {
+				continue
+			}
+		case FilterGroups:
+			if !c.IsGroup {
+				continue
+			}
+		case FilterStatus:
+			if !status {
+				continue
+			}
 		}
 		if opts.UnreadOnly && c.Unread <= 0 {
 			continue

@@ -4,6 +4,19 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Changed - status updates get their own view
+
+- Status updates (`status@broadcast`) were listed as a direct chat. They now have their own filter
+  on `4`; `1` (all) and `2` (direct) leave them out. The Status row is tagged `[status]`, and its
+  preview says whose update is newest ("Priya Raman: [image]").
+- Each status update shows who posted it, instead of "Status" on every one.
+- Status updates are never notified and don't count towards the "Unread" total in the top bar (the
+  Status row keeps its own count).
+- The Status chat is read-only: Enter and Tab open it to read, and nothing can be sent from it,
+  because a message to `status@broadcast` would post a status to all your contacts.
+- The bridge no longer sends read receipts for status updates when the Status chat is opened, so
+  people aren't told you viewed their status.
+
 ### Changed - wa-tui look
 
 - The interface now follows [gtchakama/wa-tui](https://github.com/gtchakama/wa-tui): single-line bordered panes

@@ -23,6 +23,8 @@ const (
 	groupHikers   = "120363000000000003@g.us"
 	groupBooks    = "120363000000000004@g.us"
 	groupFlat     = "120363000000000005@g.us"
+
+	statusBroadcast = "status@broadcast" // where WhatsApp delivers status updates
 )
 
 func dm(number string) string { return number + "@s.whatsapp.net" }
@@ -61,6 +63,7 @@ func seed(s *Server, now time.Time) {
 		{JID: groupHikers, Name: "Weekend Hikers", IsGroup: true, Members: []string{tomas, elena, sam}},
 		{JID: groupBooks, Name: "Book Club", IsGroup: true, Members: []string{mei, lucia, priya}},
 		{JID: groupFlat, Name: "Flat 4B", IsGroup: true, Members: []string{jonas, ravi}},
+		{JID: statusBroadcast, Name: "Status"},
 	}
 	for _, c := range chats {
 		cc := c
@@ -177,4 +180,12 @@ func seed(s *Server, now time.Time) {
 		m{From: jonas, Text: "Boiler service is booked for the 12th, someone needs to be home 9-12", Time: ago(8 * day)},
 		m{From: ravi, Text: "I'm WFH that day, I'll be around", Time: ago(8*day - time.Hour)},
 	)
+
+	// Status updates: each message is a different person's status
+	add(statusBroadcast,
+		m{From: marcus, Text: "Sprint demo went great today 🚀", Time: ago(95 * time.Minute)},
+		m{From: elena, MediaType: "video", Filename: "pepper-beach.mp4", Time: ago(40 * time.Minute)},
+		m{From: priya, MediaType: "image", Filename: "ramen-night.jpg", Time: ago(18 * time.Minute)},
+	)
+	s.chats[statusBroadcast].Unread = 2
 }

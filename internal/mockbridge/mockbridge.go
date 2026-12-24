@@ -191,7 +191,9 @@ func (s *Server) Chatter(interval time.Duration, stop <-chan struct{}) {
 			s.mu.Lock()
 			jids := make([]string, 0, len(s.chats))
 			for jid := range s.chats {
-				jids = append(jids, jid)
+				if jid != statusBroadcast { // chatter is conversation, not statuses
+					jids = append(jids, jid)
+				}
 			}
 			sort.Strings(jids)
 			if len(jids) == 0 {
@@ -238,6 +240,10 @@ func (s *Server) handleChats(w http.ResponseWriter, r *http.Request) {
 		if ms := s.msgs[c.JID]; len(ms) > 0 {
 			last := ms[len(ms)-1]
 			info.LastMsg = preview(last)
+			if c.JID == statusBroadcast && !last.FromMe {
+				// Like the bridge: say whose status it is
+				info.LastMsg = s.nameOf(last.From) + ": " + info.LastMsg
+			}
 			info.LastMessageTime = last.Time.Unix()
 		}
 		out = append(out, info)
@@ -389,6 +395,15 @@ func info(m *Message) whatsapp.MessageInfo {
 		ID: m.ID, From: m.From, Text: m.Text, Timestamp: m.Time.Unix(), IsFromMe: m.FromMe,
 		MediaType: m.MediaType, Filename: m.Filename, QuotedText: m.QuotedText,
 	}
+}
+
+// nameOf is a sender's name from your direct chat with them, else their number.
+// Caller holds s.mu.
+func (s *Server) nameOf(number string) string {
+	if c, ok := s.chats[dm(number)]; ok && c.Name != "" {
+		return c.Name
+	}
+	return "+" + number
 }
 
 func preview(m *Message) string {
