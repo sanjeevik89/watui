@@ -467,11 +467,16 @@ func handleMessage(client *whatsmeow.Client, messageStore *MessageStore, msg *ev
 		pushName = cleanName(msg.Info.PushName)
 	}
 	var name string
-	if msg.Info.IsGroup {
-		name = groupSubject(ctx, client, messageStore, msg.Info.Chat, "")
-	} else if msg.Info.IsFromMe {
+	switch {
+	case msg.Info.Chat.Server == types.GroupServer:
+		name = groupSubject(messageStore, groupSource(client), msg.Info.Chat, "")
+	case msg.Info.Chat.Server == types.BroadcastServer:
+		// Status updates and broadcast lists: whatsmeow flags them as group
+		// messages, but they have no subject, and the poster doesn't name the chat
+		name = broadcastName(msg.Info.Chat)
+	case msg.Info.IsFromMe:
 		name = messageStore.names.KnownChatName(ctx, msg.Info.Chat)
-	} else {
+	default:
 		name = messageStore.names.KnownChatName(ctx, msg.Info.Chat, pushName)
 	}
 
@@ -1260,7 +1265,7 @@ func handleHistorySync(client *whatsmeow.Client, messageStore *MessageStore, his
 		// contact's name for direct chats; the contact store is checked first
 		var name string
 		if jid.Server == types.GroupServer {
-			name = groupSubject(context.Background(), client, messageStore, jid, conversation.GetName())
+			name = groupSubject(messageStore, groupSource(client), jid, conversation.GetName())
 		} else {
 			name = messageStore.names.KnownChatName(context.Background(), jid,
 				conversation.GetName(), conversation.GetDisplayName())

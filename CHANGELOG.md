@@ -48,6 +48,11 @@ All notable changes to this project will be documented in this file.
   was never synced, the bridge fetches it once after connecting.
 - API: `/api/chats` adds optional `phone`; messages add optional `sender_jid` and `sender_name`.
   The TUI shows `sender_name` for group senders and never turns a LID into a "+number".
+- A status update no longer stalls the bridge for 75 seconds. whatsmeow marks status updates as
+  group messages, so the bridge asked WhatsApp for the group info of `status@broadcast`, which
+  never answers, and no other message was handled while it waited. Group info is now only
+  requested for real groups, and in the background, so a slow answer never holds up incoming
+  messages. The Status chat is named "Status" instead of after whoever posted last.
 
 ### Changed - keyboard shortcuts that work on every keyboard
 

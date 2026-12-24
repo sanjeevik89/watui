@@ -369,9 +369,37 @@ func (store *MessageStore) BackfillChatNames(ctx context.Context) (int, error) {
 	return updated, nil
 }
 
-// groupSubject is a group's name: from the resolver's cache, the stored chat, a
-// hint (a history-sync conversation name) or, once per group, WhatsApp itself.
-func groupSubject(ctx context.Context, client *whatsmeow.Client, store *MessageStore, jid types.JID, hint string) string {
+// groupInfoSource is the part of the WhatsApp client that group subjects come from.
+type groupInfoSource interface {
+	GetGroupInfo(ctx context.Context, jid types.JID) (*types.GroupInfo, error)
+}
+
+// groupSource is the client as a groupInfoSource, or nil when there is no client.
+func groupSource(client *whatsmeow.Client) groupInfoSource {
+	if client == nil {
+		return nil
+	}
+	return client
+}
+
+// groupLookupTimeout bounds a background group-info request; whatsmeow's own
+// limit is 75 seconds.
+var groupLookupTimeout = 20 * time.Second
+
+// groupSubject is a group's name: from the resolver's cache, the stored chat or a
+// hint (a history-sync conversation name). When none of them has one, it asks
+// WhatsApp once per group, in the background, and stores the subject when it
+// arrives.
+//
+// It never waits on WhatsApp because it runs inside whatsmeow's event handler,
+// which handles one incoming message at a time: a slow request would hold up every
+// message behind it. Only real groups (@g.us) have a subject. Status updates and
+// broadcast lists look like groups to whatsmeow, but asking WhatsApp for their
+// group info never gets an answer.
+func groupSubject(store *MessageStore, src groupInfoSource, jid types.JID, hint string) string {
+	if jid.Server != types.GroupServer {
+		return ""
+	}
 	r := store.names
 	if name := r.groupName(jid); name != "" {
 		return name
@@ -384,22 +412,40 @@ func groupSubject(ctx context.Context, client *whatsmeow.Client, store *MessageS
 		r.SetGroupName(jid, stored)
 		return cleanName(stored)
 	}
-	if r == nil || client == nil {
+	if r == nil || src == nil {
 		return ""
 	}
 	r.mu.Lock()
 	tried := r.groupTried[jid]
 	r.groupTried[jid] = true
 	r.mu.Unlock()
-	if tried {
-		return ""
+	if !tried {
+		go lookupGroupSubject(store, src, jid)
 	}
-	info, err := client.GetGroupInfo(ctx, jid)
+	return ""
+}
+
+// lookupGroupSubject asks WhatsApp for a group's subject and stores it.
+func lookupGroupSubject(store *MessageStore, src groupInfoSource, jid types.JID) {
+	ctx, cancel := context.WithTimeout(context.Background(), groupLookupTimeout)
+	defer cancel()
+	info, err := src.GetGroupInfo(ctx, jid)
 	if err != nil || info == nil {
-		return ""
+		return
 	}
-	r.SetGroupName(jid, info.Name)
-	return r.groupName(jid)
+	store.names.SetGroupName(jid, info.Name)
+	if name := store.names.groupName(jid); name != "" {
+		store.SetChatName(jid.String(), name)
+	}
+}
+
+// broadcastName is the name stored for a broadcast chat: "Status" for status
+// updates. Broadcast lists get none, so the list's ID is shown.
+func broadcastName(jid types.JID) string {
+	if jid.User == types.StatusBroadcastJID.User {
+		return "Status"
+	}
+	return ""
 }
 
 // debouncer runs fn once things have been quiet for delay.
