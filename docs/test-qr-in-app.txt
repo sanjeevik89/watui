@@ -1,0 +1,20 @@
+Test Plan for QR Code Display:
+
+1. Verify QR generation works independently ✅
+   - cmd/test-qr-flow confirms QR arrives in ~1.1s
+
+2. Verify UI model event routing works ✅  
+   - Read code flow: startAuthCmd -> connects -> pollForAuthEvent polls
+   - pollForAuthEvent reads from waClient.QRCodeEvents
+   - qrCodeMsg handler now calls pollForAuthEvent (not startAuthCmd)
+
+3. Build and test manually:
+   - Build app
+   - Run app
+   - Watch for QR code display
+   - If doesn't appear, add debug logging
+
+Key changes made:
+- Fixed: qrCodeMsg handler no longer calls startAuthCmd() (was restarting)
+- Now: qrCodeMsg handler calls pollForAuthEvent() (continues polling)
+- This should fix the restart loop that was losing events

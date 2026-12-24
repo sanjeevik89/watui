@@ -18,7 +18,7 @@ coverage.*
 profile.cov
 
 # Dependency directories (remove the comment below to include it)
-# vendor/
+vendor/
 
 # Go workspace file
 go.work
@@ -26,7 +26,37 @@ go.work.sum
 
 # env file
 .env
+.env.local
 
-# Editor/IDE
-# .idea/
-# .vscode/
+# Build output
+bin/
+dist/
+watui
+watui-*
+
+# IDE specific files
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.DS_Store
+*.iml
+
+# Database files
+*.db
+*.sqlite
+*.sqlite3
+
+# Logs
+*.log
+
+# Temporary files
+tmp/
+temp/
+
+whatsapp-bridge/store
+whatsapp-bridge/bridge
+docs/
+scripts/
+whatsapp-bridge/watbridge-arm64
