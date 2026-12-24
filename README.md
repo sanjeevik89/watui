@@ -17,7 +17,7 @@ A high-fidelity, cross-platform Terminal User Interface (TUI) for WhatsApp, opti
 - **Quoted replies**: `↑`/`↓` while typing (or `K`/`J` while browsing) pick a message, then send to reply to it
 - **Per-chat drafts**: unsent text is kept when you switch chats
 - **Media**: photos, videos, voice notes and documents appear as cards in the chat; `d` downloads to `~/Downloads/watui/`, `Ctrl+O` opens the file
-- **Colour themes** (`t`): Midnight (default), WhatsApp dark, Ocean, Matrix, Amber, Nord and Paper (light), saved to `~/.watui/settings.json`
+- **Colour palettes** (`t`): wa-tui's Ocean (default), Matrix, Amber, Nord and Paper (light), plus Midnight and WhatsApp dark, saved to `~/.watui/settings.json`
 - **Read receipts**: opening a chat to type marks it read (direct chats; can be turned off on the bridge)
 
 ### Core
@@ -39,15 +39,25 @@ A high-fidelity, cross-platform Terminal User Interface (TUI) for WhatsApp, opti
 
 ![A direct chat in WaTUI](assets/screenshots/chat.png)
 
-- **Layout**: a top bar (connection, unread total), the chat list, the open chat and key hints for
-  whatever you are doing. No boxes inside boxes; the terminal's own background shows through.
-- **Chat list**: coloured initials, name, time, last message and an unread count for every chat;
-  filter tabs and the sort order in the header; the cursor row is highlighted.
-- **Conversation**: message bubbles (yours on the right) with time and delivery ticks, day
-  separators, sender names in groups, quoted replies, and media cards with a download hint.
-- **Overlays**: search (`/` or `Ctrl+K`), the theme picker with live preview (`t`) and every shortcut
-  (`?`) open over the chat.
-- **Any size**: from 60×18 up; tests check every screen at 80×24 through 160×48.
+The look follows [gtchakama/wa-tui](https://github.com/gtchakama/wa-tui): bordered panes with the
+pane name in the top edge, foreground-only colours on the terminal's own background, and one line of
+`[Key]: Action` hints at the bottom.
+
+- **Top bar**: `WaTUI | CHATS (all · recent) - P1 | Unread: 8 | ● connected`; the middle part names the
+  screen (`CHAT: Priya Raman`, `SEARCH · Fuzzy finder`, `SETTINGS · Colour palette`, `HELP`).
+- **Browsing**: `chats` | `preview` | `meta`. The chat list starts with `filter:` / `sort:` / `page:`
+  lines; each chat is two lines, `Name [unread] [dm|grp] time` over the last message, with unread
+  chats in bold and the cursor underlined. The preview shows `[time] Name` over the message;
+  `meta` shows the chat type, unread count, last activity and the keys that apply.
+- **Writing** (`Tab`): `chats` | `thread` | `chat info`. Messages are one line each,
+  `[time] Name: text (re: quote) ✓✓`, with a `↪ Author: quote` bar and a `> ` input under them;
+  `chat info` shows the reply target and the keys for writing.
+- **Search** (`/` or `Ctrl+K`): a centred box with `── Chats ──` and `── Messages ──` sections and a
+  count line. **Palettes** (`t`): a `palettes` list and a sample `preview` pane, applied live.
+- **Login**: wa-tui's boot screen (block logo, progress bar, steps), then the QR code next to a
+  `link_steps` pane.
+- **Any size**: from 60×18 up; below 100 columns the side pane folds away. Tests check every screen
+  at 80×24 through 160×48.
 
 | Group chat | Search |
 |---|---|

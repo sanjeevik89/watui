@@ -4,6 +4,22 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Changed - wa-tui look
+
+- The interface now follows [gtchakama/wa-tui](https://github.com/gtchakama/wa-tui): single-line bordered panes
+  with the pane name in the top edge (accent when active), a one-line `WaTUI | MODE | Unread: N` top bar and a
+  one-line `[Key]: Action` footer; the keys are unchanged
+- Browsing shows `chats` | `preview` | `meta`; writing shows `chats` | `thread` | `chat info`; below 100 columns
+  the side pane is left out
+- Chat list: `filter` / `sort` / `page` lines, two-line rows (`Name [unread] [dm|grp] time` over the last
+  message), bold unread chats and an underlined cursor; the coloured initials are gone
+- Messages: `[time] Name` over the text while browsing, `[time] Name: text (re: …) ✓✓` while writing, with a
+  `↪ Author: quote  Esc clear` bar; bubbles are gone
+- Search is wa-tui's centred box with Chats / Messages sections; the theme picker is a full-screen settings view
+  with a `palettes` list and a sample preview; login is wa-tui's boot screen and a `link_steps` pane beside the QR
+- Palettes are foreground-only, like wa-tui's: Ocean (new default), Matrix, Amber, Nord, Paper, plus Midnight and
+  WhatsApp dark; saved theme IDs still work
+
 ### Changed - keyboard shortcuts that work on every keyboard
 
 - Every action now has a key that Chromebook, Mac, Windows and compact (75%, 65%) keyboards all have; F-keys,
