@@ -40,6 +40,34 @@ All notable changes to this project will be documented in this file.
 - The bridge logs each mute and unmute made on the phone (`Chat … muted on your phone until …`), and
   `/api/chats` always sends `muted`, `false` included, so clients can tell it reports mutes.
 
+### Security - the bridge listens on this machine only (#17)
+
+- The bridge's API has no password, and it listened on every network interface (`:8080`), so
+  anyone on the same network could read your chats, send messages as you, and have the bridge send
+  any file it can read. It now listens on `127.0.0.1:8080` by default.
+- `WATBRIDGE_ADDR` (host:port) chooses another address, which also makes the port configurable.
+  For an address other machines can reach, such as `0.0.0.0:8080`, the bridge warns at start-up
+  that anyone who can reach it can read your chats and send messages as you.
+- The bridge refuses (403) requests that a web page in your browser could make: a `Host` that isn't
+  127.0.0.1, localhost or ::1 (DNS rebinding; skipped when you chose a network address), any
+  `Origin` header, and a POST that isn't `application/json`. Refusals are logged. WaTUI's requests
+  are unaffected.
+- WaTUI's default bridge URL is now `http://127.0.0.1:8080` instead of `http://localhost:8080`,
+  which may resolve to `::1` first. A `localhost` URL still works. New WaTUI works with older
+  bridges, and older WaTUI with the new bridge.
+
+### Fixed - the bridge stops when its port is taken (#16)
+
+- When port 8080 was taken, often by another bridge that was still running, the bridge printed
+  `REST API server error: … address already in use` and carried on connected to WhatsApp, but
+  without its API. It now opens the port before connecting to WhatsApp, and if the port is taken
+  it stops with exit status 1 and says so: `port 8080 is already in use, perhaps by another
+  watbridge`. It no longer connects a second session that would knock the first off WhatsApp.
+  An older bridge still listening on every interface counts too: macOS would otherwise let the new
+  one open `127.0.0.1:8080` beside it.
+- If the API stops later on, the bridge disconnects and exits with an error instead of running on
+  without it.
+
 ### Added - notifications follow your phone's mutes
 
 - Chats muted on your phone (8 hours, a week or always) no longer play a sound or show a desktop

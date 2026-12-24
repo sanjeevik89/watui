@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"math"
 	"math/rand"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -638,8 +639,9 @@ func stringToInt(s string) (int, error) {
 	return result, err
 }
 
-// Start a REST API server to expose the WhatsApp client functionality
-func startRESTServer(client *whatsmeow.Client, messageStore *MessageStore, media *mediaDownloader, port int) {
+// startRESTServer serves the REST API on ln, opened at start-up on listenAddr. The
+// channel gets the error if serving ever stops.
+func startRESTServer(ln net.Listener, listenAddr string, client *whatsmeow.Client, messageStore *MessageStore, media *mediaDownloader) <-chan error {
 	// Handler for sending messages
 	http.HandleFunc("/api/send", func(w http.ResponseWriter, r *http.Request) {
 		// Only allow POST requests
@@ -809,19 +811,35 @@ func startRESTServer(client *whatsmeow.Client, messageStore *MessageStore, media
 	// WaTUI endpoints: /api/updates (live feed) and /api/read (mark as read)
 	registerWatuiHandlers(client, messageStore)
 
-	// Start the server
-	serverAddr := fmt.Sprintf(":%d", port)
-	fmt.Printf("Starting REST API server on %s...\n", serverAddr)
-
-	// Run server in a goroutine so it doesn't block
+	// Serve in the background, turning away requests a web page could make
+	fmt.Printf("Starting REST API server on %s...\n", ln.Addr())
+	if warning := exposureWarning(listenAddr); warning != "" {
+		fmt.Fprintln(os.Stderr, warning)
+	}
+	handler := newRequestGuard(http.DefaultServeMux, listenAddr, func(format string, args ...any) {
+		fmt.Printf(format+"\n", args...)
+	})
+	served := make(chan error, 1)
 	go func() {
-		if err := http.ListenAndServe(serverAddr, nil); err != nil {
-			fmt.Printf("REST API server error: %v\n", err)
-		}
+		served <- http.Serve(ln, handler)
 	}()
+	return served
 }
 
 func main() {
+	// Open the API's port before anything else. If it is taken, most likely by
+	// another watbridge, stop here: connecting this one too would make WhatsApp
+	// drop one of the two sessions, and this one would run without its API.
+	listenAddr, err := restAddr(os.Getenv)
+	var ln net.Listener
+	if err == nil {
+		ln, err = listenREST(listenAddr)
+	}
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "watbridge: %v\n", err)
+		os.Exit(1)
+	}
+
 	// Set up logger
 	logger := waLog.Stdout("Client", "INFO", true)
 	logger.Infof("Starting WhatsApp client...")
@@ -1025,8 +1043,8 @@ func main() {
 	drain(outdatedEvt)
 	go watchClientOutdated(client, outdatedEvt, logger)
 
-	// Start REST API server
-	startRESTServer(client, messageStore, media, 8080)
+	// Start REST API server on the port opened at start-up
+	served := startRESTServer(ln, listenAddr, client, messageStore, media)
 
 	// Create a channel to keep the main goroutine alive
 	exitChan := make(chan os.Signal, 1)
@@ -1034,12 +1052,18 @@ func main() {
 
 	fmt.Println("REST server is running. Press Ctrl+C to disconnect and exit.")
 
-	// Wait for termination signal
-	<-exitChan
-
-	fmt.Println("Disconnecting...")
-	// Disconnect client
-	client.Disconnect()
+	// Wait for a termination signal, or for the API to stop: the bridge never
+	// runs without it
+	select {
+	case <-exitChan:
+		fmt.Println("Disconnecting...")
+		client.Disconnect()
+	case err := <-served:
+		fmt.Fprintf(os.Stderr, "watbridge: the REST API stopped: %v\n", err)
+		client.Disconnect()
+		messageStore.Close()
+		os.Exit(1)
+	}
 }
 
 // Handle history sync events

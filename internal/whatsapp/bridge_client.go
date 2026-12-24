@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/sanjeevik89/watui/internal/config"
 	"github.com/sanjeevik89/watui/pkg/types"
 )
 
@@ -59,7 +60,7 @@ type DownloadMediaResponse struct {
 // NewBridgeClient creates a new bridge client that connects to the WhatsApp bridge API
 func NewBridgeClient(baseURL string) *BridgeClient {
 	if baseURL == "" {
-		baseURL = "http://localhost:8080"
+		baseURL = config.DefaultBridgeURL
 	}
 
 	return &BridgeClient{
