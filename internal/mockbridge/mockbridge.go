@@ -66,7 +66,12 @@ type Message struct {
 	MediaType  string
 	Filename   string
 	QuotedText string
-	seq        int64 // position in the update feed
+	// QuotedFrom is the number of the quoted message's author, QuotedFromMe is
+	// set when it is yours. The author is named when the message is added.
+	QuotedFrom   string
+	QuotedFromMe bool
+	quotedName   string
+	seq          int64 // position in the update feed
 }
 
 // SendRecord is a message WaTUI asked the bridge to send.
@@ -136,6 +141,13 @@ func (s *Server) add(m Message) *Message {
 	}
 	if m.FromMe {
 		m.From = "me"
+	}
+	if m.QuotedText != "" && m.QuotedFrom != "" && !m.QuotedFromMe {
+		// Like the real bridge: the contact's name, else the number
+		m.quotedName = "+" + m.QuotedFrom
+		if c, ok := s.chats[m.QuotedFrom+"@s.whatsapp.net"]; ok && c.Name != "" {
+			m.quotedName = c.Name
+		}
 	}
 	m.seq = s.seq
 	mm := &m
@@ -340,13 +352,13 @@ func (s *Server) handleSend(w http.ResponseWriter, r *http.Request) {
 		c = &Chat{JID: jid, Name: ""}
 		s.chats[jid] = c
 	}
-	quoted := ""
+	sent := Message{ChatJID: jid, Text: req.Message, Time: s.opts.Now(), FromMe: true}
 	for _, m := range s.msgs[jid] {
 		if req.ReplyToID != "" && m.ID == req.ReplyToID {
-			quoted = preview(m)
+			sent.QuotedText, sent.QuotedFrom, sent.QuotedFromMe = preview(m), m.From, m.FromMe
 		}
 	}
-	s.add(Message{ChatJID: jid, Text: req.Message, Time: s.opts.Now(), FromMe: true, QuotedText: quoted})
+	s.add(sent)
 	autoReply := s.opts.AutoReply && !c.IsGroup
 	s.mu.Unlock()
 
@@ -408,6 +420,7 @@ func info(m *Message) whatsapp.MessageInfo {
 	return whatsapp.MessageInfo{
 		ID: m.ID, From: m.From, Text: m.Text, Timestamp: m.Time.Unix(), IsFromMe: m.FromMe,
 		MediaType: m.MediaType, Filename: m.Filename, QuotedText: m.QuotedText,
+		QuotedSenderName: m.quotedName, QuotedFromMe: m.QuotedText != "" && m.QuotedFromMe,
 	}
 }
 

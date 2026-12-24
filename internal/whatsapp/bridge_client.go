@@ -282,6 +282,11 @@ type MessageInfo struct {
 	// Author's full JID and name, resolved by the bridge (optional; older bridges omit them)
 	SenderJID  string `json:"sender_jid,omitempty"`
 	SenderName string `json:"sender_name,omitempty"`
+	// Who wrote the quoted message: QuotedFromMe for you, otherwise its author's
+	// JID and name (optional; older bridges omit them)
+	QuotedSenderJID  string `json:"quoted_sender_jid,omitempty"`
+	QuotedSenderName string `json:"quoted_sender_name,omitempty"`
+	QuotedFromMe     bool   `json:"quoted_from_me,omitempty"`
 }
 
 // GetContactsFromDatabase retrieves contacts from the bridge by querying chats
@@ -389,6 +394,8 @@ func (bc *BridgeClient) GetMessagesFromDatabase(chatJID string, limit int) ([]ty
 			MediaType:  msg.MediaType,
 			Filename:   msg.Filename,
 			QuotedText: msg.QuotedText,
+			QuotedFrom: msg.QuotedSenderName,
+			QuotedOwn:  msg.QuotedFromMe,
 			SenderName: msg.SenderName,
 		})
 	}
@@ -571,6 +578,8 @@ func (bc *BridgeClient) GetUpdates(after int64) (int64, []types.Message, error) 
 			MediaType:  u.MediaType,
 			Filename:   u.Filename,
 			QuotedText: u.QuotedText,
+			QuotedFrom: u.QuotedSenderName,
+			QuotedOwn:  u.QuotedFromMe,
 			SenderName: u.SenderName,
 			ChatMuted:  u.ChatMuted,
 		})

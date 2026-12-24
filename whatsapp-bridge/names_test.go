@@ -258,7 +258,7 @@ func TestListAPIsResolveNames(t *testing.T) {
 		if err := s.StoreMessage(m.id, m.chat, m.sender, "hi", now, m.fromMe, "", "", "", nil, nil, nil, 0); err != nil {
 			t.Fatal(err)
 		}
-		s.SetMessageExtras(m.id, m.chat, "", m.senderJID, m.push)
+		s.SetMessageExtras(m.id, m.chat, quoteInfo{}, m.senderJID, m.push)
 	}
 
 	chats, err := s.ListChats(0)
@@ -299,7 +299,7 @@ func TestListAPIsResolveNames(t *testing.T) {
 	}
 
 	// A later extras update without a push name keeps the one stored
-	s.SetMessageExtras("g2", grp.String(), "", "208555@lid", "")
+	s.SetMessageExtras("g2", grp.String(), quoteInfo{}, "208555@lid", "")
 	msgs, _ = s.ListMessages(grp.String(), 10)
 	for _, m := range msgs {
 		if m.ID == "g2" && m.SenderName != "Dev" {
