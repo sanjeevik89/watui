@@ -19,6 +19,9 @@ All notable changes to this project will be documented in this file.
 - Bridge: `/api/updates`, `/api/read`, `reply_to_id` on `/api/send`; `/api/chats` now ordered newest first
   with previews and unread counts; `/api/messages` returns IDs and media metadata; additive schema migration
 - GitHub Actions workflow running vet, tests and builds for the TUI and the bridge
+- Linux ARM builds (arm64, armv7) of the TUI and the bridge: `make build-linux-arm`, a CI job that uploads
+  them as artifacts, and a Release workflow that attaches them (with SHA256 checksums) to the GitHub release
+  for any `v*` tag
 
 ### Fixed
 

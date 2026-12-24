@@ -1,4 +1,7 @@
-.PHONY: build build-linux build-darwin build-windows clean run test lint help
+.PHONY: build build-linux build-linux-arm build-darwin build-windows clean run test lint help
+
+# Release-style flags: reproducible paths, no debug info
+RELEASE_FLAGS := -trimpath -ldflags="-s -w"
 
 # Default target
 help:
@@ -8,6 +11,7 @@ help:
 	@echo "  make build           Build for current platform"
 	@echo "  make build-all       Build for Linux, macOS, and Windows"
 	@echo "  make build-linux     Build for Linux (AMD64 and ARM64)"
+	@echo "  make build-linux-arm Build TUI + bridge for Linux arm64 and armv7, with SHA256SUMS"
 	@echo "  make build-darwin    Build for macOS"
 	@echo "  make build-windows   Build for Windows"
 	@echo "  make run             Run the application (bridge mode)"
@@ -37,6 +41,19 @@ build-linux:
 	@GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -o bin/watui-linux-amd64 ./cmd/watui
 	@GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build -o bin/watui-linux-arm64 ./cmd/watui
 	@echo "✓ Linux builds complete"
+
+# TUI and bridge for Linux ARM: arm64 (64-bit) and armv7 (32-bit, e.g. older Raspberry Pi)
+build-linux-arm:
+	@echo "Building TUI and bridge for Linux ARM..."
+	@mkdir -p bin
+	@for target in arm64 armv7; do \
+		case $$target in arm64) goarch=arm64; goarm=;; armv7) goarch=arm; goarm=7;; esac; \
+		CGO_ENABLED=0 GOOS=linux GOARCH=$$goarch GOARM=$$goarm go build $(RELEASE_FLAGS) -o bin/watui-linux-$$target ./cmd/watui || exit 1; \
+		(cd whatsapp-bridge && CGO_ENABLED=0 GOOS=linux GOARCH=$$goarch GOARM=$$goarm go build $(RELEASE_FLAGS) -o ../bin/watbridge-linux-$$target .) || exit 1; \
+		echo "  ✓ linux/$$target"; \
+	done
+	@cd bin && shasum -a 256 watui-linux-arm64 watui-linux-armv7 watbridge-linux-arm64 watbridge-linux-armv7 > SHA256SUMS-linux-arm.txt
+	@echo "✓ Linux ARM builds in bin/ (checksums: bin/SHA256SUMS-linux-arm.txt)"
 
 build-darwin:
 	@echo "Building for macOS..."

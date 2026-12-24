@@ -135,6 +135,21 @@ Notifications fire only for incoming messages in chats you are not viewing, and 
 messages from the last two minutes (so a history sync stays quiet). Desktop notifications
 use `osascript` on macOS, `notify-send` on Linux and a PowerShell balloon on Windows.
 
+### Linux ARM builds and releases
+
+Prebuilt Linux ARM binaries of the TUI and the bridge are attached to each
+[GitHub release](https://github.com/sanjeevik89/watui/releases):
+`watui-linux-arm64` / `watbridge-linux-arm64` (64-bit, e.g. Raspberry Pi 4/5) and
+`watui-linux-armv7` / `watbridge-linux-armv7` (32-bit ARMv7), plus `SHA256SUMS-linux-arm.txt`.
+
+```bash
+make build-linux-arm   # same builds locally, into bin/
+```
+
+CI builds them on every pull request (downloadable as a workflow artifact). Pushing a tag
+publishes a release: `git tag v0.7.0 && git push origin v0.7.0` (tags with a suffix such as
+`v0.7.0-rc.1` become pre-releases).
+
 ### Cross-Compilation
 
 ```bash
