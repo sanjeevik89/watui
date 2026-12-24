@@ -480,7 +480,8 @@ func notificationLabel(c types.Contact, now time.Time) string {
 }
 
 // mutedAt reports whether the chat is muted at now: a timed mute ends on time,
-// even before the next chat list reload says so.
+// even before the next chat list reload says so. The view passes m.now, which
+// the footer clock's tick refreshes every minute.
 func mutedAt(c types.Contact, now time.Time) bool {
 	return c.Muted && (c.MutedUntil.IsZero() || c.MutedUntil.After(now))
 }
@@ -491,7 +492,7 @@ func (m Model) notificationState(c types.Contact) string {
 	if m.live && !c.MuteKnown && !isUpdatesChat(c.JID) {
 		return "on (watbridge too old to report mutes)"
 	}
-	return notificationLabel(c, time.Now())
+	return notificationLabel(c, m.now)
 }
 
 // chatName is the open chat's display name.
@@ -899,7 +900,7 @@ func (m Model) renderChatItem(c types.Contact, inner int, selected bool) []strin
 		tail = append(tail, seg{fmt.Sprintf(" [%d]", c.Unread), st.unread})
 	}
 	tail = append(tail, seg{" [" + kindTag(c) + "]", st.dim})
-	if mutedAt(c, time.Now()) {
+	if mutedAt(c, m.now) {
 		tail = append(tail, seg{" [muted]", st.dim})
 	}
 	if t := stamp(c.LastMessageTime); t != "" {
@@ -1091,7 +1092,7 @@ func (m Model) finderEntry(it finderItem, selected bool, width int) string {
 			nameStyle = st.selected
 		}
 		segs = []seg{{"  ", st.text}, {SanitizeLine(it.label), nameStyle}, {" " + kind, st.dim}}
-		if mutedAt(c, time.Now()) {
+		if mutedAt(c, m.now) {
 			segs = append(segs, seg{" muted", st.dim})
 		}
 		if c.Unread > 0 {

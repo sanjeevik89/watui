@@ -220,7 +220,7 @@ func TestMuteLabelsEndWithTheMute(t *testing.T) {
 	var contacts []types.Contact
 	for _, c := range h.m.sidebar.contacts {
 		if c.JID == books {
-			c.MutedUntil = time.Now().Add(-time.Second)
+			c.MutedUntil = h.m.now.Add(-time.Second)
 		}
 		contacts = append(contacts, c)
 	}
