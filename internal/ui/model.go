@@ -12,8 +12,6 @@ import (
 	"github.com/charmbracelet/bubbles/textinput"
 	"github.com/charmbracelet/bubbles/viewport"
 	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
-	"github.com/mdp/qrterminal"
 	"github.com/sanjeevik89/watui/internal/config"
 	"github.com/sanjeevik89/watui/internal/notify"
 	"github.com/sanjeevik89/watui/internal/whatsapp"
@@ -29,7 +27,6 @@ const (
 	notifyWindow      = 2 * time.Minute // only notify for messages newer than this (skips history sync)
 	maxDesktopToasts  = 3               // per poll batch
 	messageLimit      = 50              // messages fetched per chat
-	sidebarWidth      = 30              // sidebar width inside its border
 )
 
 // Side effects, swappable in tests so they never spawn processes.
@@ -126,7 +123,7 @@ type finderState struct {
 	returnMode string
 }
 
-// themePickerState backs the colour theme modal (F2).
+// themePickerState backs the colour theme modal (t, or F2).
 type themePickerState struct {
 	open     bool
 	selected int
@@ -175,7 +172,7 @@ type Model struct {
 
 	// Conversation state
 	drafts       map[string]string // unsent input per chat, restored when you come back
-	replyToID    string            // message quoted by the next send (Ctrl+↑/↓ to pick)
+	replyToID    string            // message quoted by the next send (↑/↓ while typing, K/J otherwise)
 	highlightID  string            // message highlighted by a finder jump
 	scrollToID   string            // one-shot: scroll this message into view
 	followBottom bool              // keep the transcript pinned to the newest message
@@ -191,6 +188,8 @@ type Model struct {
 
 	// Theme and persisted settings
 	themeID      string
+	help         bool   // keyboard shortcuts overlay (?)
+	bridgeURL    string // shown on the login screen
 	settingsPath string
 
 	// Live bridge data (as opposed to offline samples) enables polling and read receipts
@@ -226,7 +225,7 @@ func NewModelWithConfig(cfg *config.Config) (Model, error) {
 	// Fuzzy finder input
 	fi := textinput.New()
 	fi.Placeholder = "Search chats and messages..."
-	fi.Prompt = "🔎 "
+	fi.Prompt = "› "
 
 	// Initialize viewport for chat display
 	vp := viewport.New(80, 20)
@@ -274,6 +273,7 @@ func NewModelWithConfig(cfg *config.Config) (Model, error) {
 		finder:        finderState{input: fi},
 		themeID:       palette.ID,
 		settingsPath:  cfg.SettingsPath,
+		bridgeURL:     cfg.BridgeURL,
 		followBottom:  true,
 		updateCursor:  -1,
 		sidebar: sidebarModel{
@@ -779,13 +779,39 @@ func splitUpdates(msgs []types.Message, activeChat string, now time.Time) (activ
 }
 
 // ---- keys ----
+//
+// Every action has a key that Chromebook, Mac, Windows and compact (75%, 65%)
+// keyboards all have: letters, space, Enter, Esc, Tab, the arrows and
+// Ctrl+letter. F2, PgUp/PgDn, Home/End and Ctrl/Alt+arrows are only extras:
+// Chromebooks have no F-keys, PgUp/PgDn or Home/End, compact keyboards and Mac
+// laptops hide them behind Fn, macOS takes Ctrl+↑/↓ for Mission Control and
+// ChromeOS can turn Alt+↑/↓ into PgUp/PgDn.
+//
+//	browsing  ↑/↓ j/k chats · space/b page · ctrl+d/u half page · g/G oldest/newest
+//	          K/J pick a message · tab/enter write · / search · t theme · ? help · q quit
+//	writing   enter send · ↑/↓ pick the message to reply to · esc back
 
+// isOlderKey picks an older message to reply to: ↑ while typing (the message
+// box is one line, so ↑/↓ have nothing else to do there), K outside it.
 func isOlderKey(key, mode string) bool {
-	return key == "ctrl+up" || key == "alt+up" || (mode != "input" && key == "K")
+	return pickKey(key, mode, "up", "K")
 }
 
+// isNewerKey picks a newer message to reply to: ↓ while typing, J outside it.
 func isNewerKey(key, mode string) bool {
-	return key == "ctrl+down" || key == "alt+down" || (mode != "input" && key == "J")
+	return pickKey(key, mode, "down", "J")
+}
+
+func pickKey(key, mode, arrow, letter string) bool {
+	switch key {
+	case "ctrl+" + arrow, "alt+" + arrow:
+		return true
+	case arrow:
+		return mode == "input"
+	case letter:
+		return mode != "input"
+	}
+	return false
 }
 
 func (m Model) handleKeyPress(msg tea.KeyMsg) (Model, tea.Cmd) {
@@ -804,6 +830,13 @@ func (m Model) handleKeyPress(msg tea.KeyMsg) (Model, tea.Cmd) {
 
 	m.flash = ""
 
+	if m.help {
+		switch key {
+		case "?", "esc", "q", "enter":
+			m.help = false
+		}
+		return m, nil
+	}
 	if m.picker.open {
 		return m.handlePickerKey(key)
 	}
@@ -869,13 +902,19 @@ func (m Model) handleNormalKey(key string) (Model, tea.Cmd) {
 	case "/":
 		return m.openFinder(), nil
 
-	case "j":
+	case "?":
+		m.help = true
+
+	case "t":
+		return m.openPicker(), nil
+
+	case "j", "down":
 		if m.sidebar.selectedIdx < len(visible)-1 {
 			m.sidebar.selectedIdx++
 			return m, m.selectContact()
 		}
 
-	case "k":
+	case "k", "up":
 		if m.sidebar.selectedIdx > 0 {
 			m.sidebar.selectedIdx--
 			return m, m.selectContact()
@@ -926,33 +965,30 @@ func (m Model) handleNormalKey(key string) (Model, tea.Cmd) {
 		m.replyToID = ""
 		m.highlightID = ""
 
-	case "pagedown", "ctrl+d":
-		m.chatPane.LineDown(3)
+	// Scrolling the open chat needs no PgUp/PgDn or Home/End keys
+	case " ", "pgdown":
+		m.chatPane.PageDown()
 		m.followBottom = m.chatPane.AtBottom()
 
-	case "pageup", "ctrl+u":
-		m.chatPane.LineUp(3)
+	case "b", "pgup":
+		m.chatPane.PageUp()
 		m.followBottom = false
 
-	case "end":
+	case "ctrl+d":
+		m.chatPane.HalfPageDown()
+		m.followBottom = m.chatPane.AtBottom()
+
+	case "ctrl+u":
+		m.chatPane.HalfPageUp()
+		m.followBottom = false
+
+	case "G", "end":
 		m.chatPane.GotoBottom()
 		m.followBottom = true
 
-	case "home":
+	case "g", "home":
 		m.chatPane.GotoTop()
 		m.followBottom = false
-
-	case "up":
-		if m.activeChat != "" {
-			m.chatPane.LineUp(1)
-			m.followBottom = false
-		}
-
-	case "down":
-		if m.activeChat != "" {
-			m.chatPane.LineDown(1)
-			m.followBottom = m.chatPane.AtBottom()
-		}
 
 	case "enter", "tab":
 		var cmd tea.Cmd
@@ -1182,7 +1218,7 @@ func (m *Model) downloadCmd() tea.Cmd {
 	}
 	target, ok := m.mediaTarget()
 	if !ok {
-		m.flash = "No media in this chat (Ctrl+↑ to pick a message)"
+		m.flash = "No media in this chat (K to pick a message)"
 		return nil
 	}
 	if path, done := m.mediaPaths[target.ID]; done {
@@ -1369,632 +1405,9 @@ func (m Model) handlePickerKey(key string) (Model, tea.Cmd) {
 		} else {
 			m.flash = "✓ Theme " + p.Label
 		}
-	case "esc", "f2", "q":
+	case "esc", "f2", "t", "q":
 		ApplyPalette(PaletteByID(m.themeID)) // revert the preview
 		m.picker.open = false
 	}
 	return m, nil
-}
-
-// ---- layout ----
-
-type layoutDims struct {
-	contentH   int // height of the sidebar + chat row
-	chatOuterW int // chat pane width including its border
-	chatInnerW int // text width inside the chat pane
-	viewportH  int // transcript height
-}
-
-func (m Model) dims() layoutDims {
-	statusH := lipgloss.Height(m.renderStatusBar())
-	helpH := lipgloss.Height(m.renderHelpBar())
-	inputH := 0
-	if m.activeChat != "" {
-		inputH = lipgloss.Height(m.renderInputArea())
-	}
-
-	d := layoutDims{}
-	d.contentH = m.height - statusH - helpH - inputH
-	if d.contentH < 8 {
-		d.contentH = 8
-	}
-	d.chatOuterW = m.width - (sidebarWidth + 2)
-	if d.chatOuterW < 24 {
-		d.chatOuterW = 24
-	}
-	// border (2) + horizontal padding (2)
-	d.chatInnerW = d.chatOuterW - 4
-	// border (2) + vertical padding (2) + chat header
-	d.viewportH = d.contentH - 4 - lipgloss.Height(m.renderChatHeader(d.chatInnerW))
-	if d.viewportH < 3 {
-		d.viewportH = 3
-	}
-	return d
-}
-
-func (m *Model) updateLayout() {
-	m.input.Width = m.width - 10
-	if m.input.Width < 10 {
-		m.input.Width = 10
-	}
-	m.finder.input.Width = 50
-	m.refreshChat()
-}
-
-// refreshChat re-renders the transcript into the viewport and applies scrolling.
-func (m *Model) refreshChat() {
-	d := m.dims()
-	m.chatPane.Width = d.chatInnerW
-	m.chatPane.Height = d.viewportH
-
-	// Chats per page: up to 10, fewer when the terminal is short. Rows left after
-	// border (2), padding (2), header + filter line + divider (3) and page line (1).
-	rows := d.contentH - 8
-	if rows > 10 {
-		rows = 10
-	}
-	if rows < 3 {
-		rows = 3
-	}
-	if rows != m.sidebar.pageSize {
-		m.sidebar.pageSize = rows
-		m.syncPage()
-	}
-
-	if m.activeChat == "" {
-		m.chatPane.SetContent("")
-		return
-	}
-
-	content, offsets := m.renderMessages(d.chatInnerW)
-	m.chatPane.SetContent(content)
-
-	switch {
-	case m.scrollToID != "":
-		if off, ok := offsets[m.scrollToID]; ok {
-			target := off - d.viewportH/3
-			if target < 0 {
-				target = 0
-			}
-			m.chatPane.SetYOffset(target)
-		}
-		m.scrollToID = ""
-	case m.followBottom:
-		m.chatPane.GotoBottom()
-	}
-}
-
-// formatTime shows HH:MM for today and "Jan 2 15:04" for older messages.
-func formatTime(t time.Time) string {
-	now := time.Now()
-	if t.Year() == now.Year() && t.YearDay() == now.YearDay() {
-		return t.Format("15:04")
-	}
-	return t.Format("Jan 2 15:04")
-}
-
-// peerName resolves a sender to a contact name where possible.
-func (m Model) peerName(from string) string {
-	for _, key := range []string{from, from + "@s.whatsapp.net"} {
-		if c, ok := m.contacts[key]; ok && strings.TrimSpace(c.Name) != "" && c.Name != c.JID {
-			return c.Name
-		}
-	}
-	return FormatPeerLabel(from)
-}
-
-// senderLabel is how a message's author is shown: "You", the contact's name in a
-// direct chat, or the participant's name/number in a group.
-func (m Model) senderLabel(msg types.Message) string {
-	if msg.IsOwn {
-		return "You"
-	}
-	if c, ok := m.contacts[m.activeChat]; ok && !c.IsGroup {
-		return displayName(c)
-	}
-	return m.peerName(msg.From)
-}
-
-// renderMessages renders the active chat and returns the first line of each message.
-func (m Model) renderMessages(width int) (string, map[string]int) {
-	offsets := map[string]int{}
-	msgs, exists := m.messages[m.activeChat]
-	if !exists {
-		return StyleSubtitle.Padding(1, 2).Render("⏳ Loading messages..."), offsets
-	}
-	if len(msgs) == 0 {
-		return StyleSubtitle.Padding(1, 2).Render("✨ No messages in the last 2 hours. Start a conversation!"), offsets
-	}
-
-	var b strings.Builder
-	lines := 0
-	for _, msg := range msgs {
-		if msg.ID != "" {
-			offsets[msg.ID] = lines
-		}
-
-		picked := msg.ID != "" && msg.ID == m.replyToID
-		highlighted := msg.ID != "" && msg.ID == m.highlightID
-
-		body := SanitizeLine(MessageBody(msg))
-		if !IsValidUTF8(body) {
-			body = "[Unable to decode message - invalid UTF-8]"
-		}
-		if path, ok := m.mediaPaths[msg.ID]; ok && path != "" {
-			body += "  [Ctrl+O to open]"
-		} else if msg.MediaType != "" {
-			body += "  [d to download]"
-		}
-
-		line := m.senderLabel(msg) + ": " + body
-		style, align := StyleMessageOther, lipgloss.Left
-		if msg.IsOwn {
-			status := "✓"
-			if msg.Delivered {
-				status = "✓✓"
-			}
-			line += " " + status
-			style, align = StyleMessageOwn, lipgloss.Right
-		}
-		if picked || highlighted {
-			style = style.Bold(true).Underline(true)
-		}
-
-		// "▶ [12:04] " column on the left, message (and any quote) beside it
-		marker := "  "
-		if picked {
-			marker = "▶ "
-		}
-		prefix := marker + StyleMessageTimestamp.Render("["+formatTime(msg.Timestamp)+"]")
-		bodyW := width - lipgloss.Width(prefix)
-		if bodyW < 10 {
-			bodyW = 10
-		}
-		main := style.Width(bodyW).Render(line)
-		if msg.QuotedText != "" {
-			quote := StyleSubtitle.Padding(0, 2).Width(bodyW).Align(align).
-				Render("↪ " + TruncateString(SanitizeLine(msg.QuotedText), bodyW-8))
-			main = lipgloss.JoinVertical(align, quote, main)
-		}
-
-		block := lipgloss.JoinHorizontal(lipgloss.Top, prefix, main)
-		b.WriteString(block)
-		b.WriteString("\n")
-		lines += lipgloss.Height(block)
-	}
-	return strings.TrimRight(b.String(), "\n"), offsets
-}
-
-// ---- view ----
-
-func (m Model) View() string {
-	if m.mode == "login" {
-		return m.renderLoginView()
-	}
-
-	var middle string
-	switch {
-	case m.finder.open:
-		middle = m.renderModal(m.renderFinder())
-	case m.picker.open:
-		middle = m.renderModal(m.renderPicker())
-	default:
-		middle = lipgloss.JoinHorizontal(lipgloss.Top, m.renderSidebar(), m.renderChatPane())
-		if input := m.renderInputArea(); input != "" {
-			middle = lipgloss.JoinVertical(lipgloss.Left, middle, input)
-		}
-	}
-
-	return lipgloss.JoinVertical(
-		lipgloss.Left,
-		m.renderStatusBar(),
-		middle,
-		m.renderHelpBar(),
-	)
-}
-
-// renderModal centres a box in the space between the status and help bars.
-func (m Model) renderModal(box string) string {
-	h := m.height - lipgloss.Height(m.renderStatusBar()) - lipgloss.Height(m.renderHelpBar())
-	if h < lipgloss.Height(box) {
-		h = lipgloss.Height(box)
-	}
-	return lipgloss.Place(m.width, h, lipgloss.Center, lipgloss.Center, box)
-}
-
-func badge(text, bg string) string {
-	return lipgloss.NewStyle().
-		Foreground(lipgloss.Color("15")).
-		Bold(true).
-		Background(lipgloss.Color(bg)).
-		Padding(0, 1).
-		Render(text)
-}
-
-func (m Model) renderStatusBar() string {
-	authBadge := badge("✗ Not Authenticated", theme.Error)
-	if m.authenticated {
-		authBadge = badge("✓ Authenticated", theme.OK)
-	}
-
-	connBadge := badge("● Offline", theme.Warn)
-	if m.connected {
-		connBadge = badge("● Connected", theme.OK)
-	}
-
-	var contactBadge string
-	if m.activeChat != "" && m.authenticated {
-		if contact, exists := m.contacts[m.activeChat]; exists {
-			contactBadge = lipgloss.NewStyle().
-				Foreground(fg(theme.Accent)).
-				Bold(true).
-				Render(" ◆ " + displayName(contact))
-		}
-	}
-
-	unreadTotal := 0
-	for _, c := range m.sidebar.contacts {
-		unreadTotal += c.Unread
-	}
-	unreadBadge := ""
-	if unreadTotal > 0 {
-		unreadBadge = lipgloss.NewStyle().Foreground(fg(theme.Unread)).Bold(true).
-			Render(fmt.Sprintf(" ✉ %d unread", unreadTotal))
-	}
-
-	appInfo := lipgloss.NewStyle().
-		Foreground(fg(theme.FgDim)).
-		Render(" │ " + appVersion)
-
-	statusContent := authBadge + " " + connBadge + contactBadge + unreadBadge + appInfo
-
-	return StyleStatusBar.
-		Width(m.width - 2).
-		Render(statusContent)
-}
-
-func (m Model) renderSidebar() string {
-	d := m.dims()
-	visible := m.visibleChats()
-	start, end, page, totalPages := PageBounds(len(visible), m.sidebar.currentPage, m.sidebar.pageSize)
-
-	var b strings.Builder
-	b.WriteString(StyleSidebarHeader.Margin(0).Width(sidebarWidth - 2).Align(lipgloss.Center).Render("📱 CHATS"))
-	b.WriteString("\n")
-
-	state := m.listOpts.Filter.String() + " · " + m.listOpts.Sort.String()
-	if m.listOpts.UnreadOnly {
-		state += " · Unread"
-	}
-	b.WriteString(StyleSubtitle.Width(sidebarWidth - 2).Align(lipgloss.Center).Render(state))
-	b.WriteString("\n")
-	b.WriteString(StyleDivider.Render(strings.Repeat("─", sidebarWidth-1)))
-	b.WriteString("\n")
-
-	if len(visible) == 0 {
-		b.WriteString(StyleSubtitle.Padding(1, 1).Width(sidebarWidth - 2).
-			Render("No chats match.\n1/2/3: filter  u: unread"))
-		b.WriteString("\n")
-	}
-
-	for i := start; i < end; i++ {
-		contact := visible[i]
-
-		icon := contact.Icon
-		if contact.IsGroup {
-			icon = "👥"
-		}
-		if icon == "" {
-			icon = "💬"
-		}
-
-		unreadBadge := ""
-		if contact.Unread > 0 {
-			unreadBadge = fmt.Sprintf(" <%d>", contact.Unread)
-		}
-
-		name := displayName(contact)
-		nameWidth := sidebarWidth - 10 - RuneLen(unreadBadge)
-		if nameWidth < 6 {
-			nameWidth = 6
-		}
-		if RuneLen(name) > nameWidth {
-			name = TruncateString(name, nameWidth-1)
-		}
-		line := fmt.Sprintf("%s %s%s", icon, name, unreadBadge)
-		if contact.JID == m.activeChat {
-			line = "▸" + line
-		}
-
-		style := StyleContactUnselected
-		switch {
-		case i == m.sidebar.selectedIdx:
-			style = StyleContactSelected
-		case contact.Unread > 0:
-			style = StyleContactUnread
-		}
-		b.WriteString(style.Width(sidebarWidth - 2).Render(line))
-		b.WriteString("\n")
-	}
-
-	if totalPages > 1 {
-		b.WriteString(StyleSubtitle.Align(lipgloss.Center).Width(sidebarWidth - 2).
-			Render(fmt.Sprintf("Page %d of %d  (n/p)", page+1, totalPages)))
-	}
-
-	return lipgloss.NewStyle().
-		Width(sidebarWidth).
-		Height(d.contentH-2).
-		MaxHeight(d.contentH).
-		Padding(1, 0).
-		Border(lipgloss.RoundedBorder()).
-		BorderForeground(fg(theme.Border)).
-		Render(strings.TrimRight(b.String(), "\n"))
-}
-
-func (m Model) renderChatHeader(width int) string {
-	name := ""
-	if c, ok := m.contacts[m.activeChat]; ok {
-		name = displayName(c)
-		if c.IsGroup {
-			name += " · group"
-		}
-	} else if m.activeChat != "" {
-		name = FormatPeerLabel(m.activeChat)
-	}
-	return StyleChatHeader.Width(width).Align(lipgloss.Center).Render("💬 " + name)
-}
-
-func (m Model) renderChatPane() string {
-	d := m.dims()
-	pane := lipgloss.NewStyle().
-		Width(d.chatOuterW-2).
-		Height(d.contentH-2).
-		MaxHeight(d.contentH).
-		Padding(1, 1).
-		Border(lipgloss.RoundedBorder()).
-		BorderForeground(fg(theme.Border))
-
-	if m.activeChat == "" {
-		placeholder := StyleSubtitle.
-			Width(d.chatInnerW).
-			Align(lipgloss.Center).
-			Render(" \n\n 📱 Select a contact to begin\n\n j/k: navigate  Enter: open  Ctrl+K: find\n\n")
-		return pane.Render(placeholder)
-	}
-
-	// Size the transcript for this exact frame (bars above/below can change height)
-	vp := m.chatPane
-	vp.Width, vp.Height = d.chatInnerW, d.viewportH
-	return pane.Render(lipgloss.JoinVertical(lipgloss.Left, m.renderChatHeader(d.chatInnerW), vp.View()))
-}
-
-func (m Model) renderInputArea() string {
-	if m.activeChat == "" {
-		return ""
-	}
-
-	content := m.input.View()
-	if idx := indexOfMessage(m.messages[m.activeChat], m.replyToID); idx >= 0 {
-		quoted := m.messages[m.activeChat][idx]
-		who := "yourself"
-		if !quoted.IsOwn {
-			who = m.peerName(quoted.From)
-			if c, ok := m.contacts[m.activeChat]; ok && !c.IsGroup {
-				who = displayName(c)
-			}
-		}
-		banner := StyleSubtitle.Render("↪ Replying to " + who + ": " +
-			TruncateString(SanitizeLine(MessageBody(quoted)), 50) + "  (Esc to cancel)")
-		content = banner + "\n" + content
-	}
-
-	return StyleInputBox.
-		Width(m.width - 2).
-		Render(content)
-}
-
-func (m Model) renderHelpBar() string {
-	var help string
-	switch {
-	case m.finder.open:
-		help = "type to search  ↑↓: move  Enter: open  Esc: close"
-	case m.picker.open:
-		help = "↑↓/j/k: preview theme  Enter: apply & save  Esc: cancel"
-	case m.mode == "input":
-		help = "Enter: send  Esc: back  Ctrl+↑/↓: reply to  Ctrl+K: find  Ctrl+O: open"
-	default:
-		help = "j/k chats  n/p page  1/2/3 all/direct/groups  u unread  o sort  / find  " +
-			"Tab write  K/J pick  d download  F2 theme  r reload  q quit"
-	}
-
-	out := StyleHelpBar.Width(m.width - 2).Render("⌨  " + help)
-	if m.flash != "" {
-		out = lipgloss.NewStyle().Foreground(fg(theme.Accent)).Padding(0, 1).
-			Width(m.width-2).Render(m.flash) + "\n" + out
-	}
-	return out
-}
-
-func (m Model) renderFinder() string {
-	width := 60
-	if m.width-8 < width {
-		width = m.width - 8
-	}
-	if width < 30 {
-		width = 30
-	}
-
-	var b strings.Builder
-	b.WriteString(StyleTitle.Render("Find chats & messages"))
-	b.WriteString("\n")
-	b.WriteString(m.finder.input.View())
-	b.WriteString("\n")
-	b.WriteString(StyleDivider.Render(strings.Repeat("─", width-4)))
-	b.WriteString("\n")
-
-	maxRows := m.height - 14
-	if maxRows < 5 {
-		maxRows = 5
-	}
-	if maxRows > 15 {
-		maxRows = 15
-	}
-	start := 0
-	if m.finder.selected >= maxRows {
-		start = m.finder.selected - maxRows + 1
-	}
-
-	if len(m.finder.results) == 0 {
-		b.WriteString(StyleSubtitle.Render("No matches"))
-	}
-	for i := start; i < len(m.finder.results) && i < start+maxRows; i++ {
-		it := m.finder.results[i]
-		prefix := "💬 "
-		if it.kind == finderMessage {
-			prefix = "✉  "
-		}
-		label := TruncateString(it.label, width-20)
-		line := prefix + label + "  " + StyleSubtitle.Render(it.detail)
-		if i == m.finder.selected {
-			line = lipgloss.NewStyle().Foreground(fg(theme.Accent)).Bold(true).Render("› " + prefix + label + "  " + it.detail)
-		} else {
-			line = "  " + line
-		}
-		b.WriteString(line)
-		b.WriteString("\n")
-	}
-	b.WriteString("\n")
-	b.WriteString(StyleSubtitle.Render(fmt.Sprintf("%d result(s) · chats, plus messages in the open chat", len(m.finder.results))))
-
-	return lipgloss.NewStyle().
-		Width(width).
-		Padding(1, 2).
-		Border(lipgloss.RoundedBorder()).
-		BorderForeground(fg(theme.Accent)).
-		Render(b.String())
-}
-
-func (m Model) renderPicker() string {
-	var b strings.Builder
-	b.WriteString(StyleTitle.Render("Colour theme (F2)"))
-	b.WriteString("\n\n")
-	for i, p := range Palettes {
-		swatch := ""
-		for _, c := range []string{p.Fg, p.Accent, p.SelfMsg, p.PeerMsg, p.Unread} {
-			swatch += lipgloss.NewStyle().Foreground(lipgloss.Color(c)).Render("■")
-		}
-		label := fmt.Sprintf("%-20s", p.Label)
-		current := ""
-		if p.ID == m.themeID {
-			current = StyleSubtitle.Render(" (current)")
-		}
-		if i == m.picker.selected {
-			b.WriteString(lipgloss.NewStyle().Foreground(fg(theme.Accent)).Bold(true).Render("› "+label) + " " + swatch + current)
-		} else {
-			b.WriteString("  " + label + " " + swatch + current)
-		}
-		b.WriteString("\n")
-	}
-	b.WriteString("\n")
-	b.WriteString(StyleSubtitle.Render("Saved to ~/.watui/settings.json"))
-
-	return lipgloss.NewStyle().
-		Padding(1, 2).
-		Border(lipgloss.RoundedBorder()).
-		BorderForeground(fg(theme.Accent)).
-		Render(b.String())
-}
-
-func (m Model) renderLoginView() string {
-	// Professional title section
-	title := lipgloss.NewStyle().
-		Bold(true).
-		Foreground(lipgloss.Color("15")).
-		Background(lipgloss.Color("6")).
-		Padding(2, 4).
-		Align(lipgloss.Center).
-		Render("╔════════════════════════════════╗\n║  📱 WaTUI Terminal              ║\n║  WhatsApp on the Command Line   ║\n╚════════════════════════════════╝")
-
-	// Status indicator
-	var statusLine string
-	if m.waClient.HasExistingSession() {
-		statusLine = lipgloss.NewStyle().
-			Foreground(lipgloss.Color("10")).
-			Padding(1, 2).
-			Align(lipgloss.Center).
-			Bold(true).
-			Render("↻ Reconnecting with saved session...")
-	} else {
-		statusLine = lipgloss.NewStyle().
-			Foreground(lipgloss.Color("11")).
-			Padding(1, 2).
-			Align(lipgloss.Center).
-			Bold(true).
-			Render("⧖ Initializing WhatsApp connection...")
-	}
-
-	var content string
-	if m.qrCode == "" {
-		// Loading state
-		var loadingMsg string
-		if m.waClient.HasExistingSession() {
-			loadingMsg = "Reconnecting to WhatsApp servers...\n\nPlease wait..."
-		} else {
-			loadingMsg = "Initializing connection...\n\nWaiting for QR code..."
-		}
-
-		content = lipgloss.NewStyle().
-			Foreground(lipgloss.Color("8")).
-			Padding(4, 2).
-			Align(lipgloss.Center).
-			Render("⏳\n" + loadingMsg)
-	} else {
-		// QR code display
-		var buf strings.Builder
-		qrterminal.GenerateHalfBlock(m.qrCode, qrterminal.H, &buf)
-
-		qrDisplay := lipgloss.NewStyle().
-			Padding(2, 4).
-			Align(lipgloss.Center).
-			Border(lipgloss.RoundedBorder()).
-			BorderForeground(lipgloss.Color("6")).
-			Render(buf.String())
-
-		instructions := lipgloss.NewStyle().
-			Foreground(lipgloss.Color("10")).
-			Bold(true).
-			Padding(1, 2).
-			Align(lipgloss.Center).
-			Render("✓ Scan the QR code above with WhatsApp on your phone\n\n[Ctrl+C] to cancel")
-
-		content = lipgloss.JoinVertical(lipgloss.Center, qrDisplay, instructions)
-	}
-
-	// Error display (if any)
-	errorMsg := ""
-	if m.authErr != "" {
-		errorMsg = lipgloss.NewStyle().
-			Foreground(lipgloss.Color("15")).
-			Background(lipgloss.Color("1")).
-			Bold(true).
-			Padding(1, 2).
-			Align(lipgloss.Center).
-			Render("✗ Error: " + m.authErr)
-	}
-
-	view := lipgloss.JoinVertical(
-		lipgloss.Center,
-		title,
-		statusLine,
-		content,
-		errorMsg,
-	)
-
-	return lipgloss.NewStyle().
-		Width(m.width).
-		Height(m.height).
-		Padding(1, 0).
-		Align(lipgloss.Center).
-		Render(view)
 }

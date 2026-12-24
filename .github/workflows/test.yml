@@ -81,6 +81,8 @@ jobs:
             bin/watui-linux-armv7
             bin/watbridge-linux-arm64
             bin/watbridge-linux-armv7
+            bin/mock-bridge-linux-arm64
+            bin/mock-bridge-linux-armv7
             bin/SHA256SUMS-linux-arm.txt
           if-no-files-found: error
           retention-days: 14

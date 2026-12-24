@@ -2,6 +2,42 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Unreleased]
+
+### Changed - keyboard shortcuts that work on every keyboard
+
+- Every action now has a key that Chromebook, Mac, Windows and compact (75%, 65%) keyboards all have; F-keys,
+  `PgUp`/`PgDn`, `Home`/`End` and `Ctrl`/`Alt`+arrows are optional extras
+- Theme picker: `t` (`F2` still works)
+- `↑`/`↓` move between chats while browsing, like `j`/`k`; while writing they pick the message to reply to
+- Scrolling: `Space`/`b` page down/up, `Ctrl+D`/`Ctrl+U` half a page (they moved three lines before), `g`/`G`
+  jump to the oldest/newest message
+- Hints, the welcome screen and `?` show these keys; the help overlay fits an 80×24 terminal in two columns
+
+### Fixed
+
+- `PgUp`/`PgDn` did nothing: the key names did not match Bubble Tea's (`pgup`/`pgdown`)
+
+### Changed - redesigned interface
+
+- New layout: a top bar, the chat list, the open chat and context-aware key hints, without nested boxes
+- Chat list rows show coloured initials, name, time, last message and an unread count; filter tabs in the header;
+  the page size follows the window height
+- Messages are bubbles (yours on the right) with time and ticks, day separators, sender names in groups, quoted
+  replies and media cards
+- Search, theme picker and the new shortcuts overlay (`?`) open over the chat; the theme preview is visible behind it
+- Palettes gained surface and bubble colours; "Classic" is now "Midnight", "WhatsApp green" is "WhatsApp dark"
+  (saved theme IDs still work); light themes use darker sender colours
+- Login screen is a single card with the bridge URL, how to start the bridge, the demo, and the error
+
+### Added
+
+- `cmd/mock-bridge` and `internal/mockbridge`: a fake bridge with demo chats, auto-replies and random incoming
+  messages; `make mock` and `make demo`
+- UI tests against the mock bridge (conversation flow, live updates, downloads, every screen at five sizes) and
+  `TestRenderSnapshots` for visual review
+- Linux ARM builds and releases include `mock-bridge-linux-arm64` / `-armv7`
+
 ## [0.7.0] - 2026-12-24
 
 ### Added - use cases ported from gtchakama/wa-tui

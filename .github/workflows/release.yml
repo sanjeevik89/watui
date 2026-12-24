@@ -58,6 +58,7 @@ jobs:
           |------|---------|
           | \`watui-linux-arm64\`, \`watbridge-linux-arm64\` | 64-bit ARM Linux (Raspberry Pi 4/5 with a 64-bit OS, AWS Graviton, ...) |
           | \`watui-linux-armv7\`, \`watbridge-linux-armv7\` | 32-bit ARMv7 Linux (older Raspberry Pi, 32-bit Raspberry Pi OS) |
+          | \`mock-bridge-linux-arm64\`, \`mock-bridge-linux-armv7\` | Optional: a fake bridge with demo chats, to try WaTUI without a WhatsApp account |
 
           Static binaries — no Go or libraries needed on the device.
 
@@ -68,11 +69,13 @@ jobs:
           ./watui-linux-arm64       # in another terminal
           \`\`\`
 
+          No WhatsApp account at hand? Run \`./mock-bridge-linux-arm64\` instead of the bridge (same port, 8080).
+
           NOTES
 
       - name: Create or update the release
         run: |
-          files="bin/watui-linux-arm64 bin/watui-linux-armv7 bin/watbridge-linux-arm64 bin/watbridge-linux-armv7 bin/SHA256SUMS-linux-arm.txt"
+          files="bin/watui-linux-arm64 bin/watui-linux-armv7 bin/watbridge-linux-arm64 bin/watbridge-linux-armv7 bin/mock-bridge-linux-arm64 bin/mock-bridge-linux-armv7 bin/SHA256SUMS-linux-arm.txt"
           if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release upload "$TAG" $files --clobber --repo "$GITHUB_REPOSITORY"
           else
