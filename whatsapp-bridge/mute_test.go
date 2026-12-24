@@ -2,11 +2,16 @@ package main
 
 import (
 	"context"
+	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 
+	"go.mau.fi/whatsmeow/proto/waSyncAction"
 	"go.mau.fi/whatsmeow/store"
 	"go.mau.fi/whatsmeow/types"
+	"go.mau.fi/whatsmeow/types/events"
+	"google.golang.org/protobuf/proto"
 )
 
 // fakeSettings stands in for whatsmeow's chat settings and LID stores.
@@ -74,6 +79,70 @@ func TestMutedUntilFollowsThePhone(t *testing.T) {
 	s.settings = nil
 	if got := s.mutedUntil(ctx, grp.String(), now); !got.IsZero() {
 		t.Errorf("no settings store: %v", got)
+	}
+}
+
+// Unmuting on the phone makes whatsmeow store a zero MutedUntil; the next API
+// call reports it, with no restart. "muted" is always sent, false included.
+func TestUnmuteShowsInTheNextRequest(t *testing.T) {
+	s := newTestStore(t)
+	s.names = newNameResolver(newFakeContacts())
+	f := newFakeSettings()
+	s.settings = f
+	now := time.Now()
+	_, _, _ = s.ListUpdates(-1, 10)
+	s.StoreChat(grp.String(), "Platform Team", now)
+	storeText(t, s, "G1", grp.String(), "standup in 5", now, false)
+
+	state := func() (chat ChatInfo, update bool) {
+		t.Helper()
+		chats, err := s.ListChats(0)
+		if err != nil || len(chats) != 1 {
+			t.Fatalf("chats = %v, %v", chats, err)
+		}
+		_, updates, err := s.ListUpdates(0, 10)
+		if err != nil || len(updates) != 1 {
+			t.Fatalf("updates = %v, %v", updates, err)
+		}
+		return chats[0], updates[0].ChatMuted
+	}
+
+	f.mute(grp, store.MutedForever)
+	if c, u := state(); !c.Muted || !u {
+		t.Fatalf("muted: chat %+v, update muted %v", c, u)
+	}
+	f.mute(grp, time.Time{}) // unmuted on the phone
+	c, u := state()
+	if c.Muted || c.MutedUntil != 0 || u {
+		t.Errorf("unmuted: chat %+v, update muted %v", c, u)
+	}
+	body, err := json.Marshal(c)
+	if err != nil || !strings.Contains(string(body), `"muted":false`) {
+		t.Errorf("chat JSON = %s, %v; want an explicit \"muted\":false", body, err)
+	}
+	f.mute(grp, now.Add(time.Hour)) // and muted again
+	if c, u := state(); !c.Muted || !u {
+		t.Errorf("muted again: chat %+v, update muted %v", c, u)
+	}
+}
+
+func TestDescribeMute(t *testing.T) {
+	until := time.Date(2026, 12, 25, 9, 0, 0, 0, time.Local)
+	cases := []struct {
+		action *waSyncAction.MuteAction
+		want   string
+	}{
+		{&waSyncAction.MuteAction{Muted: proto.Bool(true), MuteEndTimestamp: proto.Int64(-1)},
+			"Chat " + grp.String() + " muted on your phone (always)"},
+		{&waSyncAction.MuteAction{Muted: proto.Bool(true), MuteEndTimestamp: proto.Int64(until.UnixMilli())},
+			"Chat " + grp.String() + " muted on your phone until 2026-12-25 09:00"},
+		{&waSyncAction.MuteAction{Muted: proto.Bool(false)}, "Chat " + grp.String() + " unmuted on your phone"},
+		{nil, "Chat " + grp.String() + " unmuted on your phone"},
+	}
+	for _, c := range cases {
+		if got := describeMute(&events.Mute{JID: grp, Action: c.action}); got != c.want {
+			t.Errorf("describeMute = %q, want %q", got, c.want)
+		}
 	}
 }
 

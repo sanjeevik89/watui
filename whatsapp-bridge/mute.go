@@ -13,6 +13,7 @@ import (
 
 	"go.mau.fi/whatsmeow/store"
 	"go.mau.fi/whatsmeow/types"
+	"go.mau.fi/whatsmeow/types/events"
 )
 
 // chatSettingsSource is the part of whatsmeow's device store that mutes are read
@@ -57,6 +58,20 @@ func (s *MessageStore) mutedUntil(ctx context.Context, chatJID string, now time.
 		}
 	}
 	return until
+}
+
+// describeMute is the bridge log line for a mute or unmute made on your phone,
+// so the log shows that it reached the bridge. whatsmeow has already stored it
+// by then, and the API reads it on every request.
+func describeMute(v *events.Mute) string {
+	chat := "Chat " + v.JID.String()
+	switch {
+	case !v.Action.GetMuted():
+		return chat + " unmuted on your phone"
+	case v.Action.GetMuteEndTimestamp() < 0:
+		return chat + " muted on your phone (always)"
+	}
+	return chat + " muted on your phone until " + time.UnixMilli(v.Action.GetMuteEndTimestamp()).Format("2006-01-02 15:04")
 }
 
 // muteEnd is how the API reports a mute's end: Unix seconds, or -1 for "always".

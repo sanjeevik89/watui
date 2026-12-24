@@ -22,11 +22,12 @@ import (
 const appVersion = "v0.7.0"
 
 const (
-	pollInterval      = 2 * time.Second // live update polling while the bridge is healthy
-	pollRetryInterval = 5 * time.Second // back-off after a failed poll
-	notifyWindow      = 2 * time.Minute // only notify for messages newer than this (skips history sync)
-	maxDesktopToasts  = 3               // per poll batch
-	messageLimit      = 50              // messages fetched per chat
+	pollInterval      = 2 * time.Second  // live update polling while the bridge is healthy
+	pollRetryInterval = 5 * time.Second  // back-off after a failed poll
+	notifyWindow      = 2 * time.Minute  // only notify for messages newer than this (skips history sync)
+	chatsRefresh      = 30 * time.Second // reload the chat list this often while no messages arrive (mutes set on the phone)
+	maxDesktopToasts  = 3                // per poll batch
+	messageLimit      = 50               // messages fetched per chat
 )
 
 // Side effects, swappable in tests so they never spawn processes.
@@ -178,6 +179,7 @@ type Model struct {
 	// Conversation state
 	drafts       map[string]string // unsent input per chat, restored when you come back
 	replyToID    string            // message quoted by the next send (↑/↓ while typing, K/J otherwise)
+	previewFocus bool              // → moved focus from the chat list to the open chat's messages
 	highlightID  string            // message highlighted by a finder jump
 	scrollToID   string            // one-shot: scroll this message into view
 	followBottom bool              // keep the transcript pinned to the newest message
@@ -201,6 +203,7 @@ type Model struct {
 	live         bool
 	polling      bool
 	updateCursor int64
+	chatsAsked   time.Time // when the chat list was last requested from the bridge
 }
 
 type sidebarModel struct {
@@ -631,6 +634,7 @@ func (m Model) update(msg tea.Msg) (Model, tea.Cmd) {
 		}
 		m.statusBar = "🟢 Authenticated"
 		m.input.Focus()
+		m.chatsAsked = time.Now()
 		cmds := []tea.Cmd{m.loadChatsCmd(), m.listenForMessages()}
 		if !m.polling {
 			m.polling = true
@@ -750,9 +754,15 @@ func (m Model) handleUpdates(msg updatesMsg) (Model, tea.Cmd) {
 	m.updateCursor = msg.cursor
 	next := m.pollUpdatesCmd(msg.cursor, pollInterval)
 	if msg.after < 0 || len(msg.messages) == 0 {
+		// A mute or unmute on the phone sends no message: pick it up anyway
+		if m.live && time.Since(m.chatsAsked) >= chatsRefresh {
+			m.chatsAsked = time.Now()
+			return m, tea.Batch(next, m.loadChatsCmd())
+		}
 		return m, next
 	}
 
+	m.chatsAsked = time.Now()
 	cmds := []tea.Cmd{next, m.loadChatsCmd()}
 	activeTouched, activeIncoming, toNotify := splitUpdates(msg.messages, m.activeChat, time.Now())
 	for _, um := range msg.messages {
@@ -808,6 +818,7 @@ func splitUpdates(msgs []types.Message, activeChat string, now time.Time) (activ
 //
 //	browsing  ↑/↓ j/k chats · space/b page · ctrl+d/u half page · g/G oldest/newest
 //	          K/J pick a message · tab/enter write · / search · t theme · ? help · q quit
+//	          → focus the messages: ↑/↓ j/k pick one · d download it · ← or esc back
 //	writing   enter send · ↑/↓ pick the message to reply to · esc back
 
 // isOlderKey picks an older message to reply to: ↑ while typing (the message
@@ -914,7 +925,16 @@ func (m Model) handleInputKey(msg tea.KeyMsg) (Model, tea.Cmd) {
 func (m Model) handleNormalKey(key string) (Model, tea.Cmd) {
 	visible := m.visibleChats()
 
+	if m.previewFocus && m.handlePreviewKey(key) {
+		return m, nil
+	}
+
 	switch key {
+	case "right":
+		if m.activeChat != "" {
+			m.focusPreview()
+		}
+
 	case "q":
 		return m, tea.Quit
 
@@ -1024,6 +1044,7 @@ func (m Model) handleNormalKey(key string) (Model, tea.Cmd) {
 			m.flash = note
 			return m, cmd
 		}
+		m.previewFocus = false // writing has its own focus; the pick stays the reply target
 		m.mode = "input"
 		m.input.Focus()
 		return m, cmd
@@ -1090,6 +1111,7 @@ func (m *Model) openChat(jid string) tea.Cmd {
 	m.activeChat = jid
 	m.input.SetValue(m.drafts[jid])
 	m.input.CursorEnd()
+	m.previewFocus = false
 	m.replyToID = ""
 	m.highlightID = ""
 	m.scrollToID = ""
@@ -1139,6 +1161,41 @@ func indexOfMessage(msgs []types.Message, id string) int {
 		}
 	}
 	return -1
+}
+
+// focusPreview moves focus to the open chat's messages and picks the newest one,
+// unless a message is already picked.
+func (m *Model) focusPreview() {
+	m.previewFocus = true
+	if indexOfMessage(m.messages[m.activeChat], m.replyToID) < 0 {
+		m.movePick(-1)
+	}
+}
+
+// handlePreviewKey handles the keys that act differently while the messages
+// have the focus, and reports whether it did. Every other key works as usual.
+func (m *Model) handlePreviewKey(key string) bool {
+	switch key {
+	case "left":
+		m.previewFocus = false // the pick stays, for d or Tab
+	case "esc":
+		m.previewFocus = false
+		m.replyToID, m.highlightID = "", ""
+	case "right":
+	case "up", "k":
+		m.movePick(-1)
+	case "down", "j":
+		// Stay on the newest message rather than dropping the pick
+		msgs := m.messages[m.activeChat]
+		if idx := indexOfMessage(msgs, m.replyToID); idx < 0 {
+			m.movePick(-1)
+		} else if idx < len(msgs)-1 {
+			m.movePick(1)
+		}
+	default:
+		return false
+	}
+	return true
 }
 
 // movePick moves the reply/quote target: delta -1 is older, +1 newer. Moving past
@@ -1268,9 +1325,14 @@ func (m *Model) downloadCmd() tea.Cmd {
 	if m.activeChat == "" {
 		return nil
 	}
+	// With the messages focused, d is for the picked message only
+	if picked, ok := m.replyTarget(); ok && m.previewFocus && picked.MediaType == "" {
+		m.flash = "No media in this message"
+		return nil
+	}
 	target, ok := m.mediaTarget()
 	if !ok {
-		m.flash = "No media in this chat (K to pick a message)"
+		m.flash = "No media in this chat (→ then ↑↓ to pick a message)"
 		return nil
 	}
 	if path, done := m.mediaPaths[target.ID]; done {

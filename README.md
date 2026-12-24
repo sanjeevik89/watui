@@ -178,8 +178,11 @@ messages from the last two minutes (so a history sync stays quiet). Like your ph
 doesn't notify for chats you muted there (for 8 hours, a week or always: the mute is synced
 from your phone and ends when it does) or for status updates. Muted chats are marked `[muted]`
 in the chat list, still count unread messages, and the side pane says until when they are
-muted. Desktop notifications use `osascript` on macOS, `notify-send` on Linux and a PowerShell
-balloon on Windows.
+muted. Muting or unmuting on the phone needs no restart: notifications follow it at once and
+the labels within 30 seconds, and the bridge log says `Chat … muted on your phone …` when it
+arrives. Use a `watui` and `watbridge` from the same release: with an older bridge the side pane
+says `on (watbridge too old to report mutes)`. Desktop notifications use `osascript` on macOS,
+`notify-send` on Linux and a PowerShell balloon on Windows.
 
 ### Linux ARM builds and releases
 
@@ -230,6 +233,7 @@ letters, `Space`, `Enter`, `Esc`, `Tab`, the arrows and `Ctrl`+letter. Nothing n
 | `Space` / `b` | Scroll the open chat a page down / up |
 | `Ctrl+D` / `Ctrl+U` | Scroll half a page down / up |
 | `g` / `G` | Jump to the oldest / newest message |
+| `→` | Move into the open chat's messages (see below) |
 | `K` / `J` | Pick an older / newer message to reply to |
 | `d` | Download media from the picked message, or the latest media message |
 | `Ctrl+O` | Open the downloaded file |
@@ -238,6 +242,18 @@ letters, `Space`, `Enter`, `Esc`, `Tab`, the arrows and `Ctrl`+letter. Nothing n
 | `t` | Colour theme picker (`↑↓` preview, `Enter` save, `Esc` cancel) |
 | `?` | All keyboard shortcuts |
 | `q` / `Ctrl+C` | Quit |
+
+**In the messages** (after `→`: the preview pane's border lights up instead of the chat list's)
+
+| Key | Action |
+|-----|--------|
+| `↑` / `↓` or `k` / `j` | Pick an older / newer message (starts at the newest) |
+| `d` | Download the picked message's media, even when it isn't the newest in the chat |
+| `Tab` / `Enter` | Reply to the picked message |
+| `←` | Back to the chat list, keeping the pick |
+| `Esc` | Back to the chat list, clearing the pick |
+
+Everything else works as when browsing (`Space` / `b`, `Ctrl+O`, `/`, `q`, ...).
 
 **Writing** (in the message box)
 

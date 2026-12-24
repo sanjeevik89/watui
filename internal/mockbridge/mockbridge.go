@@ -25,7 +25,8 @@ import (
 
 // Options configure a Server.
 type Options struct {
-	// Now is the clock used for seeded and new messages (default time.Now).
+	// Now is the clock used for seeded and new messages, and for when a timed
+	// mute ends (default time.Now).
 	Now func() time.Time
 	// MediaDir receives files served by /api/download (default: a new temp dir).
 	MediaDir string
@@ -130,6 +131,17 @@ func (s *Server) AddChat(c Chat) {
 	defer s.mu.Unlock()
 	cc := c
 	s.chats[c.JID] = &cc
+}
+
+// SetMute mutes or unmutes a chat, as if on your phone: until is Unix seconds,
+// -1 for "always", 0 to unmute. Like the real bridge, the change shows in the
+// next /api/chats and /api/updates without any message being sent.
+func (s *Server) SetMute(chatJID string, until int64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if c, ok := s.chats[chatJID]; ok {
+		c.MutedUntil = until
+	}
 }
 
 // add stores a message and returns it. Caller holds s.mu.
@@ -255,10 +267,12 @@ func (s *Server) handleChats(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	out := make([]whatsapp.ChatInfo, 0, len(s.chats))
+	now := s.opts.Now()
 	for _, c := range s.chats {
-		info := whatsapp.ChatInfo{JID: c.JID, Name: c.Name, IsGroup: c.IsGroup, Unread: c.Unread}
-		if c.muted(time.Now()) {
-			info.Muted, info.MutedUntil = true, c.MutedUntil
+		muted := c.muted(now)
+		info := whatsapp.ChatInfo{JID: c.JID, Name: c.Name, IsGroup: c.IsGroup, Unread: c.Unread, Muted: &muted}
+		if muted {
+			info.MutedUntil = c.MutedUntil
 		}
 		if ms := s.msgs[c.JID]; len(ms) > 0 {
 			last := ms[len(ms)-1]
@@ -321,7 +335,7 @@ func (s *Server) handleUpdates(w http.ResponseWriter, r *http.Request) {
 			all = all[:100]
 			resp.Cursor = all[len(all)-1].seq
 		}
-		now := time.Now()
+		now := s.opts.Now()
 		for _, m := range all {
 			name, muted := "", false
 			if c, ok := s.chats[m.ChatJID]; ok {
