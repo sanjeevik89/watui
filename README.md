@@ -235,6 +235,14 @@ With 537 chats available:
 WaTUI stays on the login screen, shows the bridge error, and retries every few seconds. As
 soon as the bridge answers, the chat list loads and live updates start.
 
+### "Client outdated (405)"
+
+WhatsApp rejects web clients older than its current minimum version. When the bridge gets
+this 405, at startup or on a reconnect, it reads the current version from web.whatsapp.com,
+switches to it and connects again; you will see `Switched WhatsApp client version ... -> ...`
+in its log. If web.whatsapp.com offers nothing newer, the bridge stops with a message saying so:
+update whatsmeow (`cd whatsapp-bridge && go get go.mau.fi/whatsmeow@latest`) and rebuild.
+
 ## 🔧 Tech Stack
 
 | Component | Technology | Purpose |

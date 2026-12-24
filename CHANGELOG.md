@@ -28,6 +28,10 @@ All notable changes to this project will be documented in this file.
 - Dependencies updated to latest: whatsmeow (2026-12-22), modernc sqlite v1.64.0, bubbles v1.0.1,
   bubbletea v1.3.11, lipgloss v1.1.1, golang.org/x/*, protobuf v1.36.12
 - Go 1.26 or later is now required for the TUI and the bridge (the updated whatsmeow needs it)
+- Bridge: on a WhatsApp "Client outdated (405)" failure, at startup or on a reconnect, it fetches the current
+  WhatsApp Web version, switches to it and connects again, instead of failing until it is rebuilt
+- Bridge: a failed QR pairing ends with its reason at once instead of a 3-minute wait, and a saved session waits for
+  WhatsApp to accept the login rather than a fixed 2 seconds
 
 ### Fixed
 
