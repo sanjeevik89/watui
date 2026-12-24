@@ -167,7 +167,7 @@ type Model struct {
 	qrCode   string // Current QR code to display
 	flash    string // one-line feedback (download saved, errors); cleared on the next key
 
-	// Chat list view: filter (1/2/3), unread-only (u), sort (o)
+	// Chat list view: filter (1-4), unread-only (u), sort (o)
 	listOpts ChatListOptions
 
 	// Conversation state
@@ -764,7 +764,8 @@ func (m Model) handleUpdates(msg updatesMsg) (Model, tea.Cmd) {
 
 // splitUpdates classifies new messages: whether the open chat changed (and got an
 // incoming message), and which messages deserve a notification — incoming, in
-// another chat, and recent enough not to be a history-sync replay.
+// another chat, recent enough not to be a history-sync replay, and not a status
+// update or a channel post (those are never notified).
 func splitUpdates(msgs []types.Message, activeChat string, now time.Time) (activeTouched, activeIncoming bool, toNotify []types.Message) {
 	for _, um := range msgs {
 		if SameChat(um.ChatJID, activeChat) {
@@ -774,7 +775,7 @@ func splitUpdates(msgs []types.Message, activeChat string, now time.Time) (activ
 			}
 			continue
 		}
-		if !um.IsOwn && now.Sub(um.Timestamp) < notifyWindow {
+		if !um.IsOwn && !isUpdatesChat(um.ChatJID) && now.Sub(um.Timestamp) < notifyWindow {
 			toNotify = append(toNotify, um)
 		}
 	}
@@ -937,8 +938,8 @@ func (m Model) handleNormalKey(key string) (Model, tea.Cmd) {
 			return m, m.selectContact()
 		}
 
-	case "1", "2", "3":
-		m.listOpts.Filter = map[string]ChatFilter{"1": FilterAll, "2": FilterDirect, "3": FilterGroups}[key]
+	case "1", "2", "3", "4":
+		m.listOpts.Filter = filterKeys[key]
 		m.reselect(m.activeChat)
 
 	case "u":
@@ -1001,11 +1002,15 @@ func (m Model) handleNormalKey(key string) (Model, tea.Cmd) {
 		if m.activeChat == "" {
 			return m, cmd
 		}
-		m.mode = "input"
-		m.input.Focus()
 		if c, ok := m.contacts[m.activeChat]; ok && c.Unread > 0 && m.live {
 			cmd = tea.Batch(cmd, m.markReadCmd(m.activeChat))
 		}
+		if note := readOnlyNote(m.activeChat); note != "" {
+			m.flash = note
+			return m, cmd
+		}
+		m.mode = "input"
+		m.input.Focus()
 		return m, cmd
 	}
 
@@ -1150,8 +1155,31 @@ func (m *Model) movePick(delta int) {
 	m.followBottom = false
 }
 
+// Why the chats in Updates can't be written in.
+const (
+	statusReadOnly  = "Status updates are read-only: reply to someone in your chat with them"
+	channelReadOnly = "Channels are read-only: only the channel's admins can post"
+)
+
+// readOnlyNote says why jid can't be written in, or "" if it can. Sending in the
+// status chat would post a status to all your contacts; a channel takes posts
+// only from its admins.
+func readOnlyNote(jid string) string {
+	switch {
+	case isStatusChat(jid):
+		return statusReadOnly
+	case isChannelChat(jid):
+		return channelReadOnly
+	}
+	return ""
+}
+
 func (m *Model) sendMessage(text string) tea.Cmd {
 	if m.activeChat == "" {
+		return nil
+	}
+	if note := readOnlyNote(m.activeChat); note != "" {
+		m.flash = note
 		return nil
 	}
 
@@ -1415,8 +1443,11 @@ func (m Model) handleFinderKey(msg tea.KeyMsg) (Model, tea.Cmd) {
 // jumpTo opens a finder result: a chat, or a message in the open chat.
 func (m *Model) jumpTo(item finderItem) tea.Cmd {
 	if indexOfJID(m.visibleChats(), item.chatJID) == -1 {
-		// Make the chat selectable again
+		// Make the chat selectable again; "all" leaves out updates
 		m.listOpts.Filter = FilterAll
+		if isUpdatesChat(item.chatJID) {
+			m.listOpts.Filter = FilterUpdates
+		}
 		m.listOpts.UnreadOnly = false
 	}
 	m.reselect(item.chatJID)

@@ -13,7 +13,8 @@ var digitsOnly = regexp.MustCompile(`^\d+$`)
 
 // FormatPeerLabel turns a JID into something readable: "263771234567@s.whatsapp.net"
 // becomes "+263771234567". Group JIDs and plain names are returned unchanged. A LID
-// ("…@lid") is an opaque ID, not a phone number, so it gives "".
+// ("…@lid") or a channel ("…@newsletter") is an opaque ID, not a phone number, so
+// it gives "".
 func FormatPeerLabel(jidOrName string) string {
 	s := strings.TrimSpace(jidOrName)
 	at := strings.LastIndex(s, "@")
@@ -27,7 +28,7 @@ func FormatPeerLabel(jidOrName string) string {
 	if host == "g.us" {
 		return s
 	}
-	if host == "lid" {
+	if host == "lid" || host == "newsletter" {
 		return ""
 	}
 	if digitsOnly.MatchString(user) {
