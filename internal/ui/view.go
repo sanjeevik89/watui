@@ -9,6 +9,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 	"github.com/mdp/qrterminal"
 
+	"github.com/sanjeevik89/watui/internal/config"
 	"github.com/sanjeevik89/watui/pkg/types"
 )
 
@@ -1340,7 +1341,7 @@ var logoLines = []string{
 
 func (m Model) bridgeAddr() string {
 	if m.bridgeURL == "" {
-		return "http://localhost:8080"
+		return config.DefaultBridgeURL
 	}
 	return m.bridgeURL
 }
