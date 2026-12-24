@@ -111,7 +111,9 @@ func TestFilterUnreadAndSortKeys(t *testing.T) {
 	m = press(m, "o", "o")
 	assert.Equal(t, SortAlpha, m.listOpts.Sort)
 	assert.Equal(t, "Alice Johnson", m.visibleChats()[0].Name)
-	assert.Contains(t, m.View(), "All · A–Z · Unread")
+	view := m.View()
+	assert.Contains(t, view, "Unread · A–Z")
+	assert.Contains(t, view, "● All")
 }
 
 func TestPaginationOpensTheChatOnTheNewPage(t *testing.T) {
@@ -127,16 +129,25 @@ func TestPaginationOpensTheChatOnTheNewPage(t *testing.T) {
 	}
 	m.setContacts(many)
 
-	m = press(m, "n")
-	assert.Equal(t, "10@s.whatsapp.net", m.activeChat)
-	assert.Equal(t, 1, m.sidebar.currentPage)
-	assert.Contains(t, m.View(), "Page 2 of 3")
+	size := m.sidebar.pageSize
+	require.Equal(t, m.dims().pageSize, size)
+	require.Less(t, size, 13, "25 chats need three pages for this test")
+	jid := func(i int) string { return fmt.Sprintf("%02d@s.whatsapp.net", i) }
 
-	m = press(m, "n", "j")
-	assert.Equal(t, "21@s.whatsapp.net", m.activeChat)
+	m = press(m, "n")
+	assert.Equal(t, jid(size), m.activeChat)
+	assert.Equal(t, 1, m.sidebar.currentPage)
+	assert.Contains(t, m.View(), "page 2/3")
+	assert.Contains(t, m.View(), fmt.Sprintf("%d–%d of 25", size+1, 2*size))
+
+	m = press(m, "n")
+	assert.Equal(t, jid(2*size), m.activeChat, "first chat of page 3")
+	m = press(m, "k")
+	assert.Equal(t, jid(2*size-1), m.activeChat, "k crosses back to the end of page 2")
+	assert.Equal(t, 1, m.sidebar.currentPage)
 
 	m = press(m, "p")
-	assert.Equal(t, "10@s.whatsapp.net", m.activeChat)
+	assert.Equal(t, jid(0), m.activeChat)
 }
 
 func TestReplyPickMovesAndClears(t *testing.T) {
@@ -275,7 +286,8 @@ func TestMediaDownloadAndOpenFeedback(t *testing.T) {
 		types.Message{ID: "media1", MediaType: "image", Timestamp: time.Now()})
 	m = press(m, "d")
 	assert.Contains(t, m.flash, "needs the bridge")
-	assert.Contains(t, m.View(), "[image]  [d to download]")
+	assert.Contains(t, m.View(), "▣ Photo")
+	assert.Contains(t, m.View(), "d to download")
 
 	var opened string
 	orig := openFile
@@ -284,7 +296,7 @@ func TestMediaDownloadAndOpenFeedback(t *testing.T) {
 
 	next, _ := m.Update(mediaDownloadedMsg{msgID: "media1", path: "/tmp/watui/a.jpg"})
 	m = next.(Model)
-	assert.Contains(t, m.View(), "[Ctrl+O to open]")
+	assert.Contains(t, m.View(), "ctrl+o to open")
 	m = press(m, "ctrl+o")
 	assert.Equal(t, "/tmp/watui/a.jpg", opened)
 }
@@ -341,13 +353,17 @@ func TestLayoutFitsTheTerminal(t *testing.T) {
 			next, _ := m.Update(mediaDownloadedMsg{msgID: "x", path: "/tmp/a.jpg"}) // sets a flash line
 			m = next.(Model)
 			require.NotEmpty(t, m.flash)
-			assert.Equal(t, 3, strings.Count(m.View(), "╰"), "sidebar, chat pane and input box keep their bottom borders")
 			for name, view := range map[string]string{
 				"chat":   m.View(),
 				"finder": press(m, "ctrl+k").View(),
 				"picker": press(m, "esc", "esc", "f2").View(),
+				"help":   press(m, "esc", "esc", "?").View(),
+				"list":   press(m, "esc", "esc", "esc").View(),
 			} {
-				assert.LessOrEqual(t, lipgloss.Height(view), h, "%s view is taller than the terminal", name)
+				lines := strings.Split(view, "\n")
+				assert.Equal(t, h, len(lines), "%s view must fill the terminal exactly", name)
+				assert.Contains(t, lines[0], "WaTUI", "%s view starts with the top bar", name)
+				assert.NotEmpty(t, strings.TrimSpace(lines[len(lines)-1]), "%s view ends with the footer", name)
 				for _, line := range strings.Split(view, "\n") {
 					assert.LessOrEqual(t, lipgloss.Width(line), w, "%s view line too wide: %q", name, line)
 				}

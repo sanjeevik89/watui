@@ -16,17 +16,16 @@ A high-fidelity, cross-platform Terminal User Interface (TUI) for WhatsApp, opti
 - **Notifications**: a sound and a desktop notification for new messages in chats you are not viewing (macOS, Linux, Windows)
 - **Quoted replies**: `Ctrl+↑`/`Ctrl+↓` (or `Alt+↑`/`Alt+↓`, `K`/`J`) pick a message, then send to reply to it
 - **Per-chat drafts**: unsent text is kept when you switch chats
-- **Media**: `[image]`, `[video]`, `[doc]` placeholders; `d` downloads to `~/Downloads/watui/`, `Ctrl+O` opens the file
-- **Colour themes** (`F2`): Classic, WhatsApp green, Ocean, Matrix, Amber, Nord and Paper, saved to `~/.watui/settings.json`
+- **Media**: photos, videos, voice notes and documents appear as cards in the chat; `d` downloads to `~/Downloads/watui/`, `Ctrl+O` opens the file
+- **Colour themes** (`F2`): Midnight (default), WhatsApp dark, Ocean, Matrix, Amber, Nord and Paper (light), saved to `~/.watui/settings.json`
 - **Read receipts**: opening a chat to type marks it read (direct chats; can be turned off on the bridge)
 
 ### Core
 
-- **Professional UI Design** (v0.6.0): Modern, clean interface with sophisticated color scheme
 - **Bridge Integration**: Communicates with WhatsApp Bridge REST API
 - **Real WhatsApp Data**: Loads 537+ real contacts from authenticated account
 - **QR Code Authentication**: Secure login via WhatsApp Bridge
-- **Pagination**: Browse 10 chats per page, navigate with `n`/`p` keys
+- **Pagination**: as many chats per page as the window fits, navigate with `n`/`p`
 - **Terminal-First Design**: Full-featured WhatsApp client in your terminal
 - **Vim Keybindings**: Navigate with `j`/`k`, pagination with `n`/`p`
 - **Message History**: Load and display real conversation history
@@ -35,21 +34,27 @@ A high-fidelity, cross-platform Terminal User Interface (TUI) for WhatsApp, opti
 - **Cross-Platform**: Linux, macOS, Windows (requires Go 1.26+)
 - **No CGO**: Pure Go implementation for easy compilation
 
-## 🎨 UI Improvements (v0.6.0)
+## 🎨 Interface
 
-The latest version features a complete professional UI overhaul:
+![A direct chat in WaTUI](assets/screenshots/chat.png)
 
-- **Modern Color Scheme**: Sophisticated palette with WhatsApp green accents and professional neutrals
-- **Professional Status Bar**: Clean badge-based design with connection/auth status
-- **Enhanced Sidebar**: Modern separators, presence indicators, better contact display
-- **Message Bubbles**: Distinct styling for sent (light green) vs received (light gray) messages
-- **Professional Input**: Rounded border styling with consistent padding
-- **Modern Separators**: Box-drawing characters for polished appearance
-- **Visual Hierarchy**: Clear distinction between headers, content, and metadata
-- **Better Typography**: Strategic use of bold, italic, and color for emphasis
+- **Layout**: a top bar (connection, unread total), the chat list, the open chat and key hints for
+  whatever you are doing. No boxes inside boxes; the terminal's own background shows through.
+- **Chat list**: coloured initials, name, time, last message and an unread count for every chat;
+  filter tabs and the sort order in the header; the cursor row is highlighted.
+- **Conversation**: message bubbles (yours on the right) with time and delivery ticks, day
+  separators, sender names in groups, quoted replies, and media cards with a download hint.
+- **Overlays**: search (`Ctrl+K`), the theme picker with live preview (`F2`) and every shortcut
+  (`?`) open over the chat.
+- **Any size**: from 60×18 up; tests check every screen at 80×24 through 160×48.
 
-See [UI_OVERHAUL.md](docs/UI_OVERHAUL.md) for detailed design changes.
-See [UI_USAGE_GUIDE.md](docs/UI_USAGE_GUIDE.md) for feature guide and shortcuts.
+| Group chat | Search |
+|---|---|
+| ![Group chat](assets/screenshots/group.png) | ![Search overlay](assets/screenshots/search.png) |
+| **Theme picker** | **Paper (light) theme** |
+| ![Theme picker](assets/screenshots/themes.png) | ![Paper theme](assets/screenshots/paper.png) |
+
+The screenshots come from the mock bridge (`make demo`); names and numbers are made up.
 
 ## 🏗️ Architecture: Bridge Mode
 
@@ -120,6 +125,17 @@ CGO_ENABLED=0 go build -o watui ./cmd/watui
 
 WaTUI will automatically load real contacts from the bridge!
 
+### Try it without WhatsApp
+
+A mock bridge serves made-up chats, answers your messages and sends new ones now and then:
+
+```bash
+make demo                 # builds both, runs WaTUI against a mock on :8089, stops it on exit
+# or, in two terminals:
+make mock                 # mock bridge on :8080 (flags: go run ./cmd/mock-bridge -h)
+go run ./cmd/watui
+```
+
 ### Environment Variables
 
 | Variable | Description |
@@ -170,7 +186,7 @@ GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -o watui.exe ./cmd/watui
 | Key | Action |
 |-----|--------|
 | `j` / `k` | Next / previous chat (opens it) |
-| `n` / `p` | Next / previous page (up to 10 chats per page) |
+| `n` / `p` | Next / previous page |
 | `1` / `2` / `3` | All chats / direct messages / groups |
 | `u` | Toggle unread-only |
 | `o` | Cycle sort: recent → unread first → A–Z |
@@ -178,6 +194,7 @@ GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -o watui.exe ./cmd/watui
 | `Ctrl+K` or `/` | Fuzzy finder (chats and messages) |
 | `F2` | Colour theme picker (`↑↓` preview, `Enter` save, `Esc` cancel) |
 | `Enter` / `Tab` | Write in the open chat |
+| `?` | All keyboard shortcuts |
 | `q` / `Ctrl+C` | Quit |
 
 **Conversation**
@@ -198,8 +215,10 @@ GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -o watui.exe ./cmd/watui
 ```
 watui/
 ├── cmd/watui/              # Application entry point
+├── cmd/mock-bridge/        # Fake bridge with demo chats (make mock / make demo)
 ├── internal/
-│   ├── ui/                # TUI components and rendering
+│   ├── ui/                # TUI: state and keys (model.go), rendering (view.go), themes
+│   ├── mockbridge/        # In-memory bridge API used by cmd/mock-bridge and the UI tests
 │   ├── whatsapp/          # WhatsApp Bridge client (HTTP)
 │   ├── config/            # Configuration management
 │   └── db/                # SQLite persistence layer
@@ -287,6 +306,15 @@ update whatsmeow (`cd whatsapp-bridge && go get go.mau.fi/whatsmeow@latest`) and
 
 ```bash
 go test ./...
+```
+
+The UI tests drive the real model against `internal/mockbridge` over HTTP: opening chats,
+replying, live updates, downloads, and a check that every screen fits the terminal at several
+sizes. To look at the screens, write them as ANSI frames and `cat` one in a true-colour terminal:
+
+```bash
+WATUI_SNAPSHOT_DIR=/tmp/watui-shots go test ./internal/ui -run TestRenderSnapshots
+cat /tmp/watui-shots/02-direct-chat.ans
 ```
 
 ### Building with Debugging
