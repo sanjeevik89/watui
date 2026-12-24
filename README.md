@@ -157,6 +157,7 @@ Prebuilt Linux ARM binaries of the TUI and the bridge are attached to each
 [GitHub release](https://github.com/sanjeevik89/watui/releases):
 `watui-linux-arm64` / `watbridge-linux-arm64` (64-bit, e.g. Raspberry Pi 4/5) and
 `watui-linux-armv7` / `watbridge-linux-armv7` (32-bit ARMv7), plus `SHA256SUMS-linux-arm.txt`.
+`mock-bridge-linux-*` is the demo bridge, for trying WaTUI on a device without a WhatsApp account.
 
 ```bash
 make build-linux-arm   # same builds locally, into bin/

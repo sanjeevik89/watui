@@ -22,6 +22,7 @@ All notable changes to this project will be documented in this file.
   messages; `make mock` and `make demo`
 - UI tests against the mock bridge (conversation flow, live updates, downloads, every screen at five sizes) and
   `TestRenderSnapshots` for visual review
+- Linux ARM builds and releases include `mock-bridge-linux-arm64` / `-armv7`
 
 ## [0.7.0] - 2026-12-24
 
