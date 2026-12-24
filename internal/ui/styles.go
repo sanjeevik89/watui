@@ -1,176 +1,123 @@
 package ui
 
-import "github.com/charmbracelet/lipgloss"
+import (
+	"hash/fnv"
+	"strings"
+	"unicode"
 
-// Modern color palette - professional and clean
-const (
-	// Primary Colors
-	ColorBrand       = "#075E54" // WhatsApp Green (darkened for better contrast)
-	ColorAccent      = "#25D366" // Bright Green for highlights
-	ColorAccentLight = "#DCF8C6" // Light green for own messages
-
-	// Neutral Colors
-	ColorBackground = "#FFFFFF" // White
-	ColorSurfaceAlt = "#F5F5F5" // Very light gray
-	ColorBorder     = "#EEEEEE" // Border gray
-	ColorText       = "#111111" // Near black text
-	ColorTextMuted  = "#757575" // Gray text
-
-	// Status Colors
-	ColorSuccess = "#4CAF50" // Green
-	ColorError   = "#F44336" // Red
-	ColorWarning = "#FF9800" // Orange
-	ColorInfo    = "#2196F3" // Blue
+	"github.com/charmbracelet/lipgloss"
 )
 
-// theme is the active palette; ApplyPalette swaps it and rebuilds every style.
+// theme is the active palette; ApplyPalette swaps it and rebuilds st.
 var theme Palette
 
-// Professional typography and spacing styles (rebuilt by ApplyPalette)
-var (
-	// Status Bar
-	StyleStatusBar          lipgloss.Style
-	StyleStatusConnected    lipgloss.Style
-	StyleStatusDisconnected lipgloss.Style
+// st holds every style, derived from theme.
+var st styleSet
 
-	// Sidebar
-	StyleSidebarHeader     lipgloss.Style
-	StyleContactSelected   lipgloss.Style
-	StyleContactUnselected lipgloss.Style
-	StyleContactUnread     lipgloss.Style
+type styleSet struct {
+	text, muted, subtle, accent, bold lipgloss.Style
+	unread, ok, warn, err             lipgloss.Style
 
-	// Chat Pane
-	StyleChatHeader       lipgloss.Style
-	StyleMessageOwn       lipgloss.Style
-	StyleMessageOther     lipgloss.Style
-	StyleMessageTimestamp lipgloss.Style
-	StyleMessageDelivery  lipgloss.Style
+	topBar   lipgloss.Style // full-width bar on Surface
+	brand    lipgloss.Style // "WaTUI" pill
+	divider  lipgloss.Style
+	pill     lipgloss.Style // unread count
+	key      lipgloss.Style // footer key name
+	keyLabel lipgloss.Style // footer key description
 
-	// Input Area
-	StyleInputBox lipgloss.Style
-	StyleInput    lipgloss.Style
-
-	// Help Bar
-	StyleHelpBar lipgloss.Style
-
-	// Generic
-	StyleTitle    lipgloss.Style
-	StyleSubtitle lipgloss.Style
-	StyleError    lipgloss.Style
-	StyleDivider  lipgloss.Style
-)
+	tabOn, tabOff lipgloss.Style
+	modal         lipgloss.Style
+}
 
 func init() {
 	ApplyPalette(PaletteByID(DefaultPaletteID))
 }
 
-func fg(c string) lipgloss.Color { return lipgloss.Color(c) }
+func col(hex string) lipgloss.Color { return lipgloss.Color(hex) }
 
 // ApplyPalette makes p the active palette and rebuilds all styles from it.
 func ApplyPalette(p Palette) {
 	theme = p
+	base := lipgloss.NewStyle()
+	st = styleSet{
+		text:   base.Foreground(col(p.Fg)),
+		muted:  base.Foreground(col(p.Muted)),
+		subtle: base.Foreground(col(p.Subtle)),
+		accent: base.Foreground(col(p.Accent)),
+		bold:   base.Foreground(col(p.Fg)).Bold(true),
+		unread: base.Foreground(col(p.Unread)).Bold(true),
+		ok:     base.Foreground(col(p.OK)),
+		warn:   base.Foreground(col(p.Warn)),
+		err:    base.Foreground(col(p.Error)).Bold(true),
 
-	StyleStatusBar = lipgloss.NewStyle().
-		Height(1).
-		Padding(0, 1).
-		BorderBottom(true).
-		BorderBottomForeground(fg(p.FgDim))
-	if p.ID == DefaultPaletteID {
-		StyleStatusBar = StyleStatusBar.Background(lipgloss.Color("0"))
+		topBar:   base.Background(col(p.Surface)).Foreground(col(p.Fg)),
+		brand:    base.Background(col(p.Accent)).Foreground(col(p.AccentFg)).Bold(true).Padding(0, 1),
+		divider:  base.Foreground(col(p.Subtle)),
+		pill:     base.Background(col(p.Unread)).Foreground(col(p.AccentFg)).Bold(true).Padding(0, 1),
+		key:      base.Foreground(col(p.Accent)).Bold(true),
+		keyLabel: base.Foreground(col(p.Muted)),
+
+		tabOn:  base.Foreground(col(p.Accent)).Bold(true),
+		tabOff: base.Foreground(col(p.Muted)),
+		modal: base.Border(lipgloss.RoundedBorder()).BorderForeground(col(p.Accent)).
+			Padding(1, 2),
 	}
+}
 
-	StyleStatusConnected = lipgloss.NewStyle().
-		Foreground(lipgloss.Color("15")).
-		Bold(true).
-		Padding(0, 1).
-		Margin(0, 0, 0, 0)
+// on returns s drawn over background bg (empty bg leaves s unchanged). Every
+// segment inside a filled area needs it, or its reset code punches a hole.
+func on(s lipgloss.Style, bg string) lipgloss.Style {
+	if bg == "" {
+		return s
+	}
+	return s.Background(col(bg))
+}
 
-	StyleStatusDisconnected = lipgloss.NewStyle().
-		Foreground(lipgloss.Color("15")).
-		Bold(true).
-		Padding(0, 1)
+// hueFor picks a stable avatar colour for a name or JID.
+func hueFor(key string) string {
+	h := fnv.New32a()
+	_, _ = h.Write([]byte(strings.ToLower(key)))
+	return avatarColors[h.Sum32()%uint32(len(avatarColors))]
+}
 
-	StyleSidebarHeader = lipgloss.NewStyle().
-		Bold(true).
-		Foreground(fg(p.Fg)).
-		Padding(0, 2).
-		Margin(0, 0, 1, 0).
-		BorderBottom(true).
-		BorderBottomForeground(fg(p.FgDim))
+// senderHue colours a group sender's name; same slot as hueFor, but darker on
+// light themes so it stays readable on pale bubbles.
+func senderHue(key string) string {
+	if !theme.Light {
+		return hueFor(key)
+	}
+	h := fnv.New32a()
+	_, _ = h.Write([]byte(strings.ToLower(key)))
+	return senderColorsLight[h.Sum32()%uint32(len(senderColorsLight))]
+}
 
-	StyleContactSelected = lipgloss.NewStyle().
-		Foreground(fg(p.Accent)).
-		Bold(true).
-		Reverse(true).
-		Padding(0, 1).
-		Margin(0, 0, 0, 1)
-
-	StyleContactUnselected = lipgloss.NewStyle().
-		Foreground(fg(p.Fg)).
-		Padding(0, 1).
-		Margin(0, 0, 0, 1)
-
-	StyleContactUnread = lipgloss.NewStyle().
-		Bold(true).
-		Foreground(fg(p.Unread)).
-		Padding(0, 1).
-		Margin(0, 0, 0, 1)
-
-	StyleChatHeader = lipgloss.NewStyle().
-		Bold(true).
-		Foreground(fg(p.Fg)).
-		Padding(0, 2).
-		BorderBottom(true).
-		BorderBottomForeground(fg(p.FgDim))
-
-	StyleMessageOwn = lipgloss.NewStyle().
-		Foreground(fg(p.SelfMsg)).
-		Padding(0, 1).
-		Align(lipgloss.Right)
-
-	StyleMessageOther = lipgloss.NewStyle().
-		Foreground(fg(p.PeerMsg)).
-		Padding(0, 1)
-
-	StyleMessageTimestamp = lipgloss.NewStyle().
-		Foreground(fg(p.FgDim)).
-		Faint(true).
-		Margin(0, 1, 0, 0)
-
-	StyleMessageDelivery = lipgloss.NewStyle().
-		Foreground(fg(p.SelfMsg)).
-		Faint(true).
-		Margin(0, 1, 0, 0)
-
-	StyleInputBox = lipgloss.NewStyle().
-		Border(lipgloss.RoundedBorder()).
-		BorderForeground(fg(p.Border)).
-		Padding(0, 2)
-
-	StyleInput = lipgloss.NewStyle().
-		Foreground(fg(p.Fg))
-
-	StyleHelpBar = lipgloss.NewStyle().
-		Foreground(fg(p.Fg)).
-		Padding(0, 1).
-		BorderTop(true).
-		BorderTopForeground(fg(p.FgDim))
-
-	StyleTitle = lipgloss.NewStyle().
-		Bold(true).
-		Foreground(fg(p.Fg)).
-		Padding(0, 2)
-
-	StyleSubtitle = lipgloss.NewStyle().
-		Foreground(fg(p.FgDim)).
-		Faint(true)
-
-	StyleError = lipgloss.NewStyle().
-		Foreground(lipgloss.Color("15")).
-		Background(fg(p.Error)).
-		Bold(true).
-		Padding(0, 1)
-
-	StyleDivider = lipgloss.NewStyle().
-		Foreground(fg(p.FgDim))
+// initials returns up to two letters for an avatar: "Priya Raman" -> "PR",
+// "Platform Team" -> "PT", "Family" -> "FA", a phone number -> "#".
+func initials(name string) string {
+	var letters []rune
+	for _, word := range strings.Fields(name) {
+		for _, r := range word {
+			if unicode.IsLetter(r) {
+				letters = append(letters, unicode.ToUpper(r))
+				break
+			}
+		}
+		if len(letters) == 2 {
+			break
+		}
+	}
+	switch len(letters) {
+	case 0:
+		return "#"
+	case 1:
+		// Single word: first two letters ("Family" -> "FA")
+		for _, word := range strings.Fields(name) {
+			rs := []rune(word)
+			if len(rs) > 1 && unicode.IsLetter(rs[1]) {
+				return string(letters[0]) + string(unicode.ToUpper(rs[1]))
+			}
+		}
+		return string(letters[0])
+	}
+	return string(letters)
 }

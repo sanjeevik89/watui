@@ -145,7 +145,7 @@ func TestModel_LoadingState(t *testing.T) {
 	view := m.View()
 
 	// Should show loading message
-	assert.Contains(t, view, "Waiting for QR code") 
+	assert.Contains(t, view, "Waiting for the WhatsApp bridge")
 }
 
 // TestModel_Init tests command initialization
