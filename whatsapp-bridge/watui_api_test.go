@@ -83,7 +83,7 @@ func TestListMessagesOldestFirstWithIDs(t *testing.T) {
 	storeText(t, s, "m1", chat, "first", now.Add(-2*time.Minute), false)
 	storeText(t, s, "m2", chat, "second", now.Add(-time.Minute), true)
 	storeText(t, s, "old", chat, "too old", now.Add(-3*time.Hour), false)
-	s.SetMessageExtras("m2", chat, "first", "me@s.whatsapp.net", "")
+	s.SetMessageExtras("m2", chat, quoteInfo{Text: "first"}, "me@s.whatsapp.net", "")
 
 	msgs, err := s.ListMessages(chat, 50)
 	if err != nil {
@@ -130,21 +130,30 @@ func TestListUpdatesCursor(t *testing.T) {
 	}
 }
 
-func TestExtractQuotedText(t *testing.T) {
+func TestExtractQuote(t *testing.T) {
 	msg := &waProto.Message{
 		ExtendedTextMessage: &waProto.ExtendedTextMessage{
 			Text: proto.String("reply"),
 			ContextInfo: &waProto.ContextInfo{
 				StanzaID:      proto.String("abc"),
+				Participant:   proto.String("208555:12@lid"),
 				QuotedMessage: &waProto.Message{Conversation: proto.String("the   original\nmessage")},
 			},
 		},
 	}
-	if got := extractQuotedText(msg); got != "the original message" {
-		t.Fatalf("extractQuotedText = %q", got)
+	want := quoteInfo{Text: "the original message", ID: "abc", SenderJID: "208555@lid"}
+	if got := extractQuote(msg); got != want {
+		t.Fatalf("extractQuote = %+v, want %+v", got, want)
 	}
-	if got := extractQuotedText(&waProto.Message{Conversation: proto.String("plain")}); got != "" {
-		t.Fatalf("plain message should have no quote, got %q", got)
+	if got := extractQuote(&waProto.Message{Conversation: proto.String("plain")}); got != (quoteInfo{}) {
+		t.Fatalf("plain message should have no quote, got %+v", got)
+	}
+	image := &waProto.Message{ImageMessage: &waProto.ImageMessage{ContextInfo: &waProto.ContextInfo{
+		StanzaID:      proto.String("img"),
+		QuotedMessage: &waProto.Message{DocumentMessage: &waProto.DocumentMessage{FileName: proto.String("a.pdf")}},
+	}}}
+	if got := extractQuote(image); got.Text != "[document]" || got.ID != "img" || got.SenderJID != "" {
+		t.Fatalf("a media reply's quote = %+v", got)
 	}
 }
 

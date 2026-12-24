@@ -87,7 +87,7 @@ func storeMedia(t *testing.T, s *MessageStore, id, chat, mediaType, filename, me
 		[]byte("media-key"), []byte("plain-sha"), []byte("enc-sha"), 5); err != nil {
 		t.Fatalf("StoreMessage: %v", err)
 	}
-	s.SetMessageExtras(id, chat, "", lidPriya.String(), "Priya")
+	s.SetMessageExtras(id, chat, quoteInfo{}, lidPriya.String(), "Priya")
 	s.SetDirectPath(id, chat, directPath)
 }
 

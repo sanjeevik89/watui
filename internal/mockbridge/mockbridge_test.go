@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/sanjeevik89/watui/internal/whatsapp"
+	"github.com/sanjeevik89/watui/pkg/types"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -52,6 +53,20 @@ func TestMessagesCarryMediaQuotesAndOwnership(t *testing.T) {
 	assert.Equal(t, "ramen-menu.jpg", msgs[5].Filename)
 	assert.True(t, msgs[7].IsOwn)
 	assert.NotEmpty(t, msgs[7].QuotedText)
+	assert.Equal(t, "Priya Raman", msgs[7].QuotedFrom, "the quoted message's author")
+
+	group, err := c.GetMessagesFromDatabase(groupPlatform, 100)
+	require.NoError(t, err)
+	authors := map[string]string{}
+	for _, m := range group {
+		if m.QuotedText != "" {
+			authors[m.Text] = quoteWho(m)
+		}
+	}
+	assert.Equal(t, map[string]string{
+		"Already on it, PR coming up.":                         "You",
+		"Welcome! Docs are pinned in the channel description.": "+" + stray, // not in your contacts
+	}, authors)
 	for i := 1; i < len(msgs); i++ {
 		assert.False(t, msgs[i].Timestamp.Before(msgs[i-1].Timestamp), "messages are oldest first")
 	}
@@ -93,6 +108,15 @@ func TestUpdatesFeedReadAndSend(t *testing.T) {
 	history, err = c.GetMessagesFromDatabase(dm(aisha), 100)
 	require.NoError(t, err)
 	assert.Equal(t, "Quick one: is the staging cluster down for you too?", history[2].QuotedText)
+	assert.Equal(t, "Aisha Bello", history[2].QuotedFrom, "a reply keeps the quoted message's author")
+}
+
+// quoteWho is "You" or the quoted author's name.
+func quoteWho(m types.Message) string {
+	if m.QuotedOwn {
+		return "You"
+	}
+	return m.QuotedFrom
 }
 
 func TestDownloadWritesAFile(t *testing.T) {

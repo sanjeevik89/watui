@@ -41,17 +41,21 @@ A high-fidelity, cross-platform Terminal User Interface (TUI) for WhatsApp, opti
 
 The look follows [gtchakama/wa-tui](https://github.com/gtchakama/wa-tui): bordered panes with the
 pane name in the top edge, foreground-only colours on the terminal's own background, and one line of
-`[Key]: Action` hints at the bottom.
+`[Key]: Action` hints at the bottom, with the date and time at its right end.
 
 - **Top bar**: `WaTUI | CHATS (all · recent) - P1 | Unread: 8 | ● connected`; the middle part names the
   screen (`CHAT: Priya Raman`, `SEARCH · Fuzzy finder`, `SETTINGS · Colour palette`, `HELP`).
+- **Footer**: the keys for what you are doing, and the local date and time at the bottom right
+  (`Fri 25 Dec 14:05`), which moves on every minute. On a narrow terminal the date makes room for
+  the keys first; the time stays as long as a key hint fits beside it.
 - **Browsing**: `chats` | `preview` | `meta`. The chat list starts with `filter:` / `sort:` / `page:`
   lines; each chat is two lines, `Name [unread] [dm|grp] time` over the last message, with unread
   chats in bold and the cursor underlined. The preview shows `[time] Name` over the message;
   `meta` shows the chat type, unread count, last activity and the keys that apply.
 - **Writing** (`Tab`): `chats` | `thread` | `chat info`. Messages are one line each,
-  `[time] Name: text (re: quote) ✓✓`, with a `↪ Author: quote` bar and a `> ` input under them;
-  `chat info` shows the reply target and the keys for writing.
+  `[time] Name: text (re: Author: quote) ✓✓`, with a `↪ Author: quote` bar and a `> ` input under
+  them; a quote names who wrote the quoted message (`You` for yours). `chat info` shows the reply
+  target and the keys for writing.
 - **Search** (`/` or `Ctrl+K`): a centred box with `── Chats ──` and `── Messages ──` sections and a
   count line. **Palettes** (`t`): a `palettes` list and a sample `preview` pane, applied live.
 - **Login**: wa-tui's boot screen (block logo, progress bar, steps), then the QR code next to a
@@ -103,8 +107,10 @@ WaTUI now uses a **separation of concerns** architecture:
 
 `/api/chats` returns chats newest first with `last_message`, `last_message_time` and
 `unread_count`; `/api/messages` returns message `id`, `media_type`, `filename` and
-`quoted_text`, oldest first. Rebuild the bridge after upgrading WaTUI — the TUI needs these
-fields and endpoints. The bridge migrates its existing `store/messages.db` automatically.
+`quoted_text`, oldest first. A reply also says who wrote the message it quotes: `quoted_from_me`,
+or `quoted_sender_jid` and `quoted_sender_name` (named like senders, below). Rebuild the bridge
+after upgrading WaTUI — the TUI needs these fields and endpoints. The bridge migrates its
+existing `store/messages.db` automatically.
 
 **Names.** Chat names and group senders' names are resolved when they are read, the way
 WhatsApp shows them: your address-book name, then a business's verified name, then the name
