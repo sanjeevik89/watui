@@ -15,10 +15,11 @@ func TestSplitUpdatesFollowsThePhonesMutes(t *testing.T) {
 	msgs := []types.Message{
 		{ID: "1", ChatJID: "carol@s.whatsapp.net", Timestamp: now},                              // notify
 		{ID: "2", ChatJID: "g@g.us", ChatMuted: true, From: "263", Timestamp: now},              // muted on the phone: no
-		{ID: "3", ChatJID: statusChat, From: "263", Timestamp: now},                             // status update: no
+		{ID: "3", ChatJID: statusChatJID, From: "263", Timestamp: now},                          // status update: no
 		{ID: "4", ChatJID: "bob@s.whatsapp.net", ChatMuted: true, Timestamp: now},               // open chat, muted
 		{ID: "5", ChatJID: "dave@s.whatsapp.net", ChatMuted: false, Timestamp: now},             // notify
 		{ID: "6", ChatJID: "erin@s.whatsapp.net", ChatMuted: true, IsOwn: true, Timestamp: now}, // own: no
+		{ID: "7", ChatJID: "120363000000000098@newsletter", Timestamp: now},                     // channel post: no
 	}
 	touched, incoming, notifyList := splitUpdates(msgs, "bob@s.whatsapp.net", now)
 	assert.True(t, touched, "a muted open chat still reloads")
@@ -36,7 +37,8 @@ func TestNotificationLabel(t *testing.T) {
 	assert.Equal(t, "muted on your phone (always)", notificationLabel(types.Contact{JID: "g@g.us", Muted: true}))
 	assert.Equal(t, "muted on your phone until "+formatTime(soon),
 		notificationLabel(types.Contact{JID: "g@g.us", Muted: true, MutedUntil: soon}))
-	assert.Equal(t, "off (status updates)", notificationLabel(types.Contact{JID: statusChat}))
+	assert.Equal(t, "off (status updates)", notificationLabel(types.Contact{JID: statusChatJID}))
+	assert.Equal(t, "off (channel posts)", notificationLabel(types.Contact{JID: "120363000000000098@newsletter"}))
 }
 
 // jidNamed is the JID of the chat with the given name.

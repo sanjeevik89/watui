@@ -23,6 +23,10 @@ const (
 	groupHikers   = "120363000000000003@g.us"
 	groupBooks    = "120363000000000004@g.us"
 	groupFlat     = "120363000000000005@g.us"
+
+	statusBroadcast = "status@broadcast" // where WhatsApp delivers status updates
+	channelTipsID   = "120363000000000099"
+	channelTips     = channelTipsID + "@newsletter" // a channel: posts as itself, no contact behind it
 )
 
 func dm(number string) string { return number + "@s.whatsapp.net" }
@@ -63,6 +67,8 @@ func seed(s *Server, now time.Time) {
 		{JID: groupBooks, Name: "Book Club", IsGroup: true, Members: []string{mei, lucia, priya},
 			MutedUntil: now.Add(8 * time.Hour).Unix()},
 		{JID: groupFlat, Name: "Flat 4B", IsGroup: true, Members: []string{jonas, ravi}},
+		{JID: statusBroadcast, Name: "Status"},
+		{JID: channelTips, Name: "Terminal Tips"},
 	}
 	for _, c := range chats {
 		cc := c
@@ -179,4 +185,20 @@ func seed(s *Server, now time.Time) {
 		m{From: jonas, Text: "Boiler service is booked for the 12th, someone needs to be home 9-12", Time: ago(8 * day)},
 		m{From: ravi, Text: "I'm WFH that day, I'll be around", Time: ago(8*day - time.Hour)},
 	)
+
+	// Status updates: each message is a different person's status
+	add(statusBroadcast,
+		m{From: marcus, Text: "Sprint demo went great today 🚀", Time: ago(95 * time.Minute)},
+		m{From: elena, MediaType: "video", Filename: "pepper-beach.mp4", Time: ago(40 * time.Minute)},
+		m{From: priya, MediaType: "image", Filename: "ramen-night.jpg", Time: ago(18 * time.Minute)},
+	)
+	s.chats[statusBroadcast].Unread = 2
+
+	// A channel: every post is the channel's own, from its ID
+	add(channelTips,
+		m{From: channelTipsID, Text: "Tip: Ctrl+R searches your shell history as you type", Time: ago(day + time.Hour)},
+		m{From: channelTipsID, MediaType: "image", Filename: "tmux-cheatsheet.png", Time: ago(6 * time.Hour)},
+		m{From: channelTipsID, Text: "New post: ten git aliases worth keeping", Time: ago(55 * time.Minute)},
+	)
+	s.chats[channelTips].Unread = 3
 }

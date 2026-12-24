@@ -109,7 +109,39 @@ func (store *MessageStore) ListChats(limit int) ([]ChatInfo, error) {
 		c.Presence = true // presence is not tracked yet
 		chats = append(chats, c)
 	}
-	return chats, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	rows.Close()
+
+	// Every status update is someone else's: say whose the latest one is
+	for i := range chats {
+		if chats[i].JID == types.StatusBroadcastJID.String() && chats[i].LastMsg != "" {
+			if author := store.lastStatusAuthor(ctx); author != "" {
+				chats[i].LastMsg = author + ": " + chats[i].LastMsg
+			}
+		}
+	}
+	return chats, nil
+}
+
+// lastStatusAuthor names whoever posted the latest status update: "You" for your
+// own, else the poster's name (or number).
+func (store *MessageStore) lastStatusAuthor(ctx context.Context) string {
+	var sender, senderJID, pushName string
+	var fromMe bool
+	err := store.db.QueryRow(`
+		SELECT COALESCE(sender, ''), COALESCE(sender_jid, ''), COALESCE(sender_name, ''), is_from_me
+		FROM messages WHERE chat_jid = ?
+		ORDER BY timestamp DESC LIMIT 1`, types.StatusBroadcastJID.String(),
+	).Scan(&sender, &senderJID, &pushName, &fromMe)
+	if err != nil {
+		return ""
+	}
+	if fromMe {
+		return "You"
+	}
+	return store.names.SenderName(ctx, senderJID, sender, pushName)
 }
 
 // ListMessages returns up to limit messages from the last two hours, oldest first,
@@ -340,7 +372,7 @@ func markChatRead(client *whatsmeow.Client, store *MessageStore, chatJID string)
 		return nil
 	}
 	chat, err := types.ParseJID(chatJID)
-	if err != nil || chat.Server == types.GroupServer {
+	if err != nil || !readReceiptsFor(chat) {
 		return nil
 	}
 
@@ -363,6 +395,18 @@ func markChatRead(client *whatsmeow.Client, store *MessageStore, chatJID string)
 		return nil
 	}
 	return client.MarkRead(context.Background(), ids, time.Now(), chat, types.EmptyJID)
+}
+
+// readReceiptsFor reports the chats markChatRead sends read receipts in: direct
+// chats only. Not groups (see markChatRead), not status updates or broadcast
+// lists, where a receipt would tell people you viewed their status, and not
+// channels, which don't take a person's read receipts.
+func readReceiptsFor(chat types.JID) bool {
+	switch chat.Server {
+	case types.GroupServer, types.BroadcastServer, types.NewsletterServer:
+		return false
+	}
+	return true
 }
 
 // ReadRequest is the body of POST /api/read.

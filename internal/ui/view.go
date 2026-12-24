@@ -433,13 +433,17 @@ func (m Model) peerName(from string) string {
 }
 
 // senderLabel is how a message's author is shown: "You", the contact's name in a
-// direct chat, or the participant's name/number in a group.
+// direct chat, or the author's name/number in a group or in status updates.
 func (m Model) senderLabel(msg types.Message) string {
 	if msg.IsOwn {
 		return "You"
 	}
-	if c, ok := m.contacts[m.activeChat]; ok && !c.IsGroup {
+	if c, ok := m.contacts[m.activeChat]; ok && !manyAuthors(c) {
 		return displayName(c)
+	}
+	if isStatusChat(m.activeChat) && strings.TrimSpace(msg.SenderName) == "" {
+		// Not the chat's name: each status update is from a different person
+		return m.peerName(msg.From)
 	}
 	if name := strings.TrimSpace(msg.SenderName); name != "" {
 		return name
@@ -449,9 +453,9 @@ func (m Model) senderLabel(msg types.Message) string {
 
 // chatPhone is a direct chat's number as +E.164: the bridge's phone field,
 // which it also fills in for LID chats, else the number in the JID. Groups,
-// and LID chats with no known number, have none.
+// status updates, channels, and LID chats with no known number, have none.
 func chatPhone(c types.Contact) string {
-	if c.IsGroup {
+	if manyAuthors(c) {
 		return ""
 	}
 	if p := strings.TrimSpace(c.Phone); p != "" {
@@ -463,8 +467,10 @@ func chatPhone(c types.Contact) string {
 // notificationLabel says whether WaTUI notifies for a chat, following your phone.
 func notificationLabel(c types.Contact) string {
 	switch {
-	case c.JID == statusChat:
+	case isStatusChat(c.JID):
 		return "off (status updates)"
+	case isChannelChat(c.JID):
+		return "off (channel posts)"
 	case !c.Muted:
 		return "on"
 	case c.MutedUntil.IsZero():
@@ -477,6 +483,9 @@ func notificationLabel(c types.Contact) string {
 func (m Model) chatName(jid string) string {
 	if c, ok := m.contacts[jid]; ok {
 		return displayName(c)
+	}
+	if isChannelChat(jid) {
+		return unnamedChannel
 	}
 	return FormatPeerLabel(jid)
 }
@@ -674,10 +683,14 @@ func overlay(base, box string, width, height int) string {
 
 // ---- header and footer ----
 
+// totalUnread counts unread messages in every chat but updates (status and
+// channels), which aren't messages to you (their rows keep their own counts).
 func (m Model) totalUnread() int {
 	n := 0
 	for _, c := range m.sidebar.contacts {
-		n += c.Unread
+		if !isUpdatesChat(c.JID) {
+			n += c.Unread
+		}
 	}
 	return n
 }
@@ -747,7 +760,7 @@ func (m Model) keyHints() []keyHint {
 			{"K/J", "Quote"}, {"d", "Download"}, {"/", "Search"}, {"t", "Colours"}, {"q", "Quit"}}
 	}
 	return []keyHint{{"↑↓", "Move"}, {"Enter", "Open"}, {"/", "Search"}, {"t", "Colours"}, {"?", "Help"},
-		{"1-3", "filter"}, {"u", "Unread"}, {"o", "sort"}, {"r", "Refresh"}, {"n/p", "Page"}, {"q", "Quit"}}
+		{"1-4", "filter"}, {"u", "Unread"}, {"o", "sort"}, {"r", "Refresh"}, {"n/p", "Page"}, {"q", "Quit"}}
 }
 
 func (m Model) renderFooter(d layoutDims) string {
@@ -830,11 +843,7 @@ func (m Model) renderChatItem(c types.Contact, inner int, selected bool) []strin
 	if c.Unread > 0 {
 		tail = append(tail, seg{fmt.Sprintf(" [%d]", c.Unread), st.unread})
 	}
-	kind := " [dm]"
-	if c.IsGroup {
-		kind = " [grp]"
-	}
-	tail = append(tail, seg{kind, st.dim})
+	tail = append(tail, seg{" [" + kindTag(c) + "]", st.dim})
 	if c.Muted {
 		tail = append(tail, seg{" [muted]", st.dim})
 	}
@@ -929,13 +938,6 @@ func (m Model) renderThread(d layoutDims) string {
 	return box(paneLabel("thread"), true, d.centerW, d.middleH, body)
 }
 
-func chatKind(c types.Contact) string {
-	if c.IsGroup {
-		return "group"
-	}
-	return "direct"
-}
-
 // infoLines renders wa-tui's side-pane sections: a bold title, then lines.
 func infoLines(inner int, sections ...[]seg) []string {
 	var out []string
@@ -964,11 +966,7 @@ func (m Model) renderMeta(d layoutDims) string {
 	if jid == "" || !ok {
 		return box(paneLabel("meta"), false, d.sideW, d.middleH, textLines("No chat selected.", st.dim, inner))
 	}
-	kind := "direct message"
-	if c.IsGroup {
-		kind = "group"
-	}
-	rows := [][]seg{{title("type"), plain(kind)}}
+	rows := [][]seg{{title("type"), plain(kindLabel(c))}}
 	if phone := chatPhone(c); phone != "" {
 		rows = append(rows, []seg{title("phone"), plain(phone)})
 	}
@@ -978,7 +976,7 @@ func (m Model) renderMeta(d layoutDims) string {
 		[]seg{title("last activity"), plain(stamp(c.LastMessageTime))},
 		[]seg{title("actions"), plain("Enter open chat"), plain("↑↓ / j k move"), plain("/ search · t colours"),
 			plain("r reload list"), plain("n/p page")},
-		[]seg{{"filters: 1 all · 2 direct · 3 groups · u unread", st.accent}},
+		[]seg{{"filters: 1 all · 2 direct · 3 groups · 4 updates · u unread", st.accent}},
 	)
 	return box(paneLabel("meta"), false, d.sideW, d.middleH, infoLines(inner, rows...))
 }
@@ -989,10 +987,7 @@ func (m Model) renderChatInfo(d layoutDims) string {
 	}
 	inner := d.sideW - 2
 	c := m.contacts[m.activeChat]
-	kind := "direct message"
-	if c.IsGroup {
-		kind = "group"
-	}
+	kind := kindLabel(c)
 	target := "none"
 	if quoted, ok := m.replyTarget(); ok {
 		target = SanitizeLine(m.senderLabel(quoted)) + ": " + snippet(MessageBody(quoted), 48)
@@ -1031,10 +1026,7 @@ func (m Model) finderEntry(it finderItem, selected bool, width int) string {
 	var segs []seg
 	if it.kind == finderChat {
 		c := m.contacts[it.chatJID]
-		kind := "dm"
-		if c.IsGroup {
-			kind = "grp"
-		}
+		kind := kindTag(c)
 		nameStyle := st.text
 		if selected {
 			nameStyle = st.selected
@@ -1160,7 +1152,7 @@ var helpSections = []struct {
 	keys  []keyHint
 }{
 	{"Chats", []keyHint{{"↑ ↓  k j", "previous / next chat"}, {"n / p", "next / previous page"},
-		{"1 2 3", "all, direct, groups"}, {"u", "unread only"}, {"o", "sort order"}, {"r", "reload"}}},
+		{"1 2 3 4", "all, dm, grp, updates"}, {"u", "unread only"}, {"o", "sort order"}, {"r", "reload"}}},
 	{"Conversation", []keyHint{{"tab  enter", "write a message"}, {"space / b", "page down / up"},
 		{"ctrl+d / u", "half page down / up"}, {"g / G", "oldest / newest"},
 		{"K / J", "choose what to reply to"}, {"d", "download media"}, {"ctrl+o", "open the download"}}},
