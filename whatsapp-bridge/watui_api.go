@@ -87,6 +87,7 @@ func (store *MessageStore) ListChats(limit int) ([]ChatInfo, error) {
 	defer rows.Close()
 
 	ctx := context.Background()
+	mutes := newMuteCache(store)
 	chats := []ChatInfo{}
 	for rows.Next() {
 		var c ChatInfo
@@ -97,6 +98,9 @@ func (store *MessageStore) ListChats(limit int) ([]ChatInfo, error) {
 		c.Name = store.names.ChatName(ctx, c.JID, c.Name)
 		if jid, err := types.ParseJID(c.JID); err == nil && jid.Server != types.GroupServer {
 			c.Phone = store.names.Phone(ctx, jid)
+		}
+		if until := mutes.until(ctx, c.JID); !until.IsZero() {
+			c.Muted, c.MutedUntil = true, muteEnd(until)
 		}
 		if last.Valid {
 			c.LastMessageTime = last.Time.Unix()
@@ -149,11 +153,13 @@ func (store *MessageStore) ListMessages(chatJID string, limit int) ([]MessageInf
 	return messages, nil
 }
 
-// UpdateInfo is one stored message in the live update feed.
+// UpdateInfo is one stored message in the live update feed. ChatMuted is true
+// while the chat is muted on your phone, so clients don't notify for it.
 type UpdateInfo struct {
 	MessageInfo
-	ChatJID  string `json:"chat_jid"`
-	ChatName string `json:"chat_name"`
+	ChatJID   string `json:"chat_jid"`
+	ChatName  string `json:"chat_name"`
+	ChatMuted bool   `json:"chat_muted,omitempty"`
 }
 
 // UpdatesResponse is the payload of GET /api/updates.
@@ -189,6 +195,7 @@ func (store *MessageStore) ListUpdates(after int64, limit int) (int64, []UpdateI
 	defer rows.Close()
 
 	ctx := context.Background()
+	mutes := newMuteCache(store)
 	cursor := after
 	for rows.Next() {
 		var u UpdateInfo
@@ -201,6 +208,7 @@ func (store *MessageStore) ListUpdates(after int64, limit int) (int64, []UpdateI
 		}
 		u.Timestamp = ts.Unix()
 		u.ChatName = store.names.ChatName(ctx, u.ChatJID, u.ChatName)
+		u.ChatMuted = !mutes.until(ctx, u.ChatJID).IsZero()
 		store.nameSender(ctx, &u.MessageInfo, pushName)
 		if rowid > cursor {
 			cursor = rowid

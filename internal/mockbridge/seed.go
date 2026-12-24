@@ -58,8 +58,10 @@ func seed(s *Server, now time.Time) {
 		{JID: dm(cold)},
 		{JID: groupPlatform, Name: "Platform Team", IsGroup: true, Members: []string{marcus, jonas, aisha, stray}},
 		{JID: groupFamily, Name: "Family", IsGroup: true, Members: []string{nora, ravi}},
-		{JID: groupHikers, Name: "Weekend Hikers", IsGroup: true, Members: []string{tomas, elena, sam}},
-		{JID: groupBooks, Name: "Book Club", IsGroup: true, Members: []string{mei, lucia, priya}},
+		// Muted on "your phone": always, and for the next 8 hours
+		{JID: groupHikers, Name: "Weekend Hikers", IsGroup: true, Members: []string{tomas, elena, sam}, MutedUntil: -1},
+		{JID: groupBooks, Name: "Book Club", IsGroup: true, Members: []string{mei, lucia, priya},
+			MutedUntil: now.Add(8 * time.Hour).Unix()},
 		{JID: groupFlat, Name: "Flat 4B", IsGroup: true, Members: []string{jonas, ravi}},
 	}
 	for _, c := range chats {
