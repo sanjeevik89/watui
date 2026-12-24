@@ -48,13 +48,14 @@ func TestTheStatusRowSaysWhosePostItIs(t *testing.T) {
 	}
 }
 
-func TestNoReadReceiptsForStatusUpdates(t *testing.T) {
+func TestNoReadReceiptsForStatusUpdatesOrChannels(t *testing.T) {
 	cases := map[types.JID]bool{
 		pnPriya:                  true,
 		lidPriya:                 true,
 		grp:                      false,
 		types.StatusBroadcastJID: false,
-		types.NewJID("1700000000", types.BroadcastServer): false,
+		types.NewJID("1700000000", types.BroadcastServer):          false,
+		types.NewJID("120363000000000099", types.NewsletterServer): false,
 	}
 	for jid, want := range cases {
 		if got := readReceiptsFor(jid); got != want {

@@ -453,7 +453,7 @@ func (m Model) senderLabel(msg types.Message) string {
 
 // chatPhone is a direct chat's number as +E.164: the bridge's phone field,
 // which it also fills in for LID chats, else the number in the JID. Groups,
-// status updates, and LID chats with no known number, have none.
+// status updates, channels, and LID chats with no known number, have none.
 func chatPhone(c types.Contact) string {
 	if manyAuthors(c) {
 		return ""
@@ -468,6 +468,9 @@ func chatPhone(c types.Contact) string {
 func (m Model) chatName(jid string) string {
 	if c, ok := m.contacts[jid]; ok {
 		return displayName(c)
+	}
+	if isChannelChat(jid) {
+		return unnamedChannel
 	}
 	return FormatPeerLabel(jid)
 }
@@ -665,12 +668,12 @@ func overlay(base, box string, width, height int) string {
 
 // ---- header and footer ----
 
-// totalUnread counts unread messages in every chat but status updates, which
-// aren't messages to you (the Status row keeps its own count).
+// totalUnread counts unread messages in every chat but updates (status and
+// channels), which aren't messages to you (their rows keep their own counts).
 func (m Model) totalUnread() int {
 	n := 0
 	for _, c := range m.sidebar.contacts {
-		if !isStatusChat(c.JID) {
+		if !isUpdatesChat(c.JID) {
 			n += c.Unread
 		}
 	}
@@ -954,7 +957,7 @@ func (m Model) renderMeta(d layoutDims) string {
 		[]seg{title("last activity"), plain(stamp(c.LastMessageTime))},
 		[]seg{title("actions"), plain("Enter open chat"), plain("↑↓ / j k move"), plain("/ search · t colours"),
 			plain("r reload list"), plain("n/p page")},
-		[]seg{{"filters: 1 all · 2 direct · 3 groups · 4 status · u unread", st.accent}},
+		[]seg{{"filters: 1 all · 2 direct · 3 groups · 4 updates · u unread", st.accent}},
 	)
 	return box(paneLabel("meta"), false, d.sideW, d.middleH, infoLines(inner, rows...))
 }
@@ -1126,7 +1129,7 @@ var helpSections = []struct {
 	keys  []keyHint
 }{
 	{"Chats", []keyHint{{"↑ ↓  k j", "previous / next chat"}, {"n / p", "next / previous page"},
-		{"1 2 3 4", "all, dm, groups, status"}, {"u", "unread only"}, {"o", "sort order"}, {"r", "reload"}}},
+		{"1 2 3 4", "all, dm, grp, updates"}, {"u", "unread only"}, {"o", "sort order"}, {"r", "reload"}}},
 	{"Conversation", []keyHint{{"tab  enter", "write a message"}, {"space / b", "page down / up"},
 		{"ctrl+d / u", "half page down / up"}, {"g / G", "oldest / newest"},
 		{"K / J", "choose what to reply to"}, {"d", "download media"}, {"ctrl+o", "open the download"}}},

@@ -390,10 +390,15 @@ func markChatRead(client *whatsmeow.Client, store *MessageStore, chatJID string)
 }
 
 // readReceiptsFor reports the chats markChatRead sends read receipts in: direct
-// chats only. Not groups (see markChatRead), and not status updates or broadcast
-// lists, where a receipt would tell people you viewed their status.
+// chats only. Not groups (see markChatRead), not status updates or broadcast
+// lists, where a receipt would tell people you viewed their status, and not
+// channels, which don't take a person's read receipts.
 func readReceiptsFor(chat types.JID) bool {
-	return chat.Server != types.GroupServer && chat.Server != types.BroadcastServer
+	switch chat.Server {
+	case types.GroupServer, types.BroadcastServer, types.NewsletterServer:
+		return false
+	}
+	return true
 }
 
 // ReadRequest is the body of POST /api/read.

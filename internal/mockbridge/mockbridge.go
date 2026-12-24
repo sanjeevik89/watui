@@ -191,7 +191,7 @@ func (s *Server) Chatter(interval time.Duration, stop <-chan struct{}) {
 			s.mu.Lock()
 			jids := make([]string, 0, len(s.chats))
 			for jid := range s.chats {
-				if jid != statusBroadcast { // chatter is conversation, not statuses
+				if jid != statusBroadcast && jid != channelTips { // chatter is conversation, not updates
 					jids = append(jids, jid)
 				}
 			}

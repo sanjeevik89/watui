@@ -11,10 +11,10 @@ import (
 type ChatFilter int
 
 const (
-	FilterAll    ChatFilter = iota // every chat except status updates
-	FilterDirect                   // direct chats
-	FilterGroups                   // groups
-	FilterStatus                   // status updates
+	FilterAll     ChatFilter = iota // every chat except updates
+	FilterDirect                    // direct chats
+	FilterGroups                    // groups
+	FilterUpdates                   // status updates and channels
 )
 
 func (f ChatFilter) String() string {
@@ -23,15 +23,15 @@ func (f ChatFilter) String() string {
 		return "Direct"
 	case FilterGroups:
 		return "Groups"
-	case FilterStatus:
-		return "Status"
+	case FilterUpdates:
+		return "Updates"
 	default:
 		return "All"
 	}
 }
 
 // filterKeys maps the number keys to the chat filters.
-var filterKeys = map[string]ChatFilter{"1": FilterAll, "2": FilterDirect, "3": FilterGroups, "4": FilterStatus}
+var filterKeys = map[string]ChatFilter{"1": FilterAll, "2": FilterDirect, "3": FilterGroups, "4": FilterUpdates}
 
 // statusChatJID is the chat WhatsApp delivers status updates in. Each message
 // in it is someone's status; none of them is a conversation with you.
@@ -40,26 +40,44 @@ const statusChatJID = "status@broadcast"
 // isStatusChat reports the status updates chat.
 func isStatusChat(jid string) bool { return jid == statusChatJID }
 
+// isChannelChat reports a WhatsApp channel (an "…@newsletter" chat): posts its
+// admins broadcast to followers, with no conversation and no contact behind it.
+func isChannelChat(jid string) bool {
+	return strings.HasSuffix(strings.ToLower(jid), "@newsletter")
+}
+
+// isUpdatesChat reports the chats WhatsApp keeps in its Updates tab, status
+// updates and channels: things to read, not conversations with you. They have
+// their own filter (key 4), are left out of "all", are never notified and
+// can't be written in.
+func isUpdatesChat(jid string) bool { return isStatusChat(jid) || isChannelChat(jid) }
+
 // manyAuthors reports chats whose messages come from different people, so each
-// message is shown with its author: groups and status updates.
+// message is shown with its author: groups and status updates. A channel posts
+// as itself.
 func manyAuthors(c types.Contact) bool { return c.IsGroup || isStatusChat(c.JID) }
 
-// chatKind names a chat's kind: "direct", "group" or "status".
+// chatKind names a chat's kind: "direct", "group", "status" or "channel".
 func chatKind(c types.Contact) string {
 	switch {
 	case isStatusChat(c.JID):
 		return "status"
+	case isChannelChat(c.JID):
+		return "channel"
 	case c.IsGroup:
 		return "group"
 	}
 	return "direct"
 }
 
-// kindTag is the short kind shown next to a chat's name: dm, grp or status.
+// kindTag is the short kind shown next to a chat's name: dm, grp, status or
+// channel.
 func kindTag(c types.Contact) string {
 	switch {
 	case isStatusChat(c.JID):
 		return "status"
+	case isChannelChat(c.JID):
+		return "channel"
 	case c.IsGroup:
 		return "grp"
 	}
@@ -71,6 +89,8 @@ func kindLabel(c types.Contact) string {
 	switch {
 	case isStatusChat(c.JID):
 		return "status updates"
+	case isChannelChat(c.JID):
+		return "channel"
 	case c.IsGroup:
 		return "group"
 	}
@@ -113,22 +133,22 @@ type ChatListOptions struct {
 func FilterSortChats(contacts []types.Contact, opts ChatListOptions) []types.Contact {
 	out := make([]types.Contact, 0, len(contacts))
 	for _, c := range contacts {
-		status := isStatusChat(c.JID)
+		updates := isUpdatesChat(c.JID)
 		switch opts.Filter {
 		case FilterAll:
-			if status {
+			if updates {
 				continue
 			}
 		case FilterDirect:
-			if c.IsGroup || status {
+			if c.IsGroup || updates {
 				continue
 			}
 		case FilterGroups:
-			if !c.IsGroup {
+			if !c.IsGroup || updates {
 				continue
 			}
-		case FilterStatus:
-			if !status {
+		case FilterUpdates:
+			if !updates {
 				continue
 			}
 		}
@@ -200,12 +220,18 @@ func indexOfJID(contacts []types.Contact, jid string) int {
 // unknownContact labels someone WhatsApp has given no name or number for.
 const unknownContact = "Unknown contact"
 
+// unnamedChannel labels a channel whose name hasn't arrived yet.
+const unnamedChannel = "Unnamed channel"
+
 func displayName(c types.Contact) string {
 	if strings.TrimSpace(c.Name) != "" {
 		return c.Name
 	}
 	if label := FormatPeerLabel(c.JID); label != "" {
 		return label
+	}
+	if isChannelChat(c.JID) {
+		return unnamedChannel
 	}
 	return unknownContact
 }
