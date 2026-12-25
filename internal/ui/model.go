@@ -61,53 +61,6 @@ func (m Model) loadMentionsCmd() tea.Cmd {
 	}
 }
 
-func (m Model) loadMessagesAroundCmd(jid, messageID string) tea.Cmd {
-	client := m.waClient
-	return func() tea.Msg {
-		messages, err := client.GetMessagesAround(jid, messageID, messageLimit)
-		return messagesLoadedMsg{jid: jid, messages: messages, err: err}
-	}
-}
-
-func (m Model) handleMentionsKey(key string) (Model, tea.Cmd) {
-	switch key {
-	case "esc":
-		m.mentions.open = false
-	case "1", "2", "3", "4":
-		m.mentions.open = false
-		return m.handleNormalKey(key)
-	case "5":
-		m.mentions.loading = true
-		m.mentions.selected = 0
-		return m, m.loadMentionsCmd()
-	case "up", "k":
-		if m.mentions.selected > 0 {
-			m.mentions.selected--
-		}
-	case "down", "j":
-		if m.mentions.selected < len(m.mentions.items)-1 {
-			m.mentions.selected++
-		}
-	case "enter":
-		if m.mentions.selected < 0 || m.mentions.selected >= len(m.mentions.items) {
-			return m, nil
-		}
-		item := m.mentions.items[m.mentions.selected]
-		m.mentions.open = false
-		m.selectChatForJID(item.ChatJID)
-		m.openChat(item.ChatJID)
-		m.highlightID = item.ID
-		m.scrollToID = item.ID
-		m.followBottom = false
-		if m.live {
-			return m, m.loadMessagesAroundCmd(item.ChatJID, item.ID)
-		}
-		m.messages[item.ChatJID] = []types.Message{item}
-		return m, nil
-	}
-	return m, nil
-}
-
 type waEventMsg struct {
 	message types.Message
 }
@@ -191,10 +144,8 @@ type themePickerState struct {
 }
 
 type mentionsState struct {
-	open     bool
-	loading  bool
-	items    []types.Message
-	selected int
+	loading bool
+	items   []types.Message
 }
 
 // Model is the main TUI model
@@ -814,7 +765,7 @@ func (m Model) update(msg tea.Msg) (Model, tea.Cmd) {
 			return m, nil
 		}
 		m.mentions.items = msg.items
-		m.mentions.selected = min(m.mentions.selected, max(0, len(msg.items)-1))
+		m.reselect(m.activeChat)
 		return m, nil
 	}
 
@@ -963,10 +914,6 @@ func (m Model) handleKeyPress(msg tea.KeyMsg) (Model, tea.Cmd) {
 	if m.finder.open {
 		return m.handleFinderKey(msg)
 	}
-	if m.mentions.open {
-		return m.handleMentionsKey(key)
-	}
-
 	switch {
 	case key == "ctrl+k":
 		return m.openFinder(), nil
@@ -1036,11 +983,6 @@ func (m Model) handleNormalKey(key string) (Model, tea.Cmd) {
 
 	case "?":
 		m.help = true
-	case "5":
-		m.mentions.open = true
-		m.mentions.loading = true
-		m.mentions.selected = 0
-		return m, m.loadMentionsCmd()
 
 	case "t":
 		return m.openPicker(), nil
@@ -1071,9 +1013,13 @@ func (m Model) handleNormalKey(key string) (Model, tea.Cmd) {
 			return m, m.selectContact()
 		}
 
-	case "1", "2", "3", "4":
+	case "1", "2", "3", "4", "5":
 		m.listOpts.Filter = filterKeys[key]
 		m.reselect(m.activeChat)
+		if key == "5" {
+			m.mentions.loading = true
+			return m, m.loadMentionsCmd()
+		}
 
 	case "u":
 		m.listOpts.UnreadOnly = !m.listOpts.UnreadOnly
@@ -1090,6 +1036,10 @@ func (m Model) handleNormalKey(key string) (Model, tea.Cmd) {
 		}
 		m.flash = "↻ Reloading chats..."
 		cmds := []tea.Cmd{m.loadChatsCmd()}
+		if m.listOpts.Filter == FilterMentions {
+			m.mentions.loading = true
+			cmds = append(cmds, m.loadMentionsCmd())
+		}
 		if m.activeChat != "" {
 			cmds = append(cmds, m.loadMessagesCmd(m.activeChat))
 		}
@@ -1155,7 +1105,30 @@ func (m Model) handleNormalKey(key string) (Model, tea.Cmd) {
 
 // visibleChats is the chat list after the current filter, unread toggle and sort.
 func (m Model) visibleChats() []types.Contact {
-	return FilterSortChats(m.sidebar.contacts, m.listOpts)
+	contacts := m.sidebar.contacts
+	if m.listOpts.Filter == FilterMentions {
+		latest := make(map[string]types.Message)
+		for _, msg := range m.mentions.items {
+			if !msg.MentionedMe || msg.IsOwn || msg.ChatJID == "" {
+				continue
+			}
+			current, ok := latest[msg.ChatJID]
+			if !ok || msg.Timestamp.After(current.Timestamp) {
+				latest[msg.ChatJID] = msg
+			}
+		}
+		contacts = make([]types.Contact, 0, len(latest))
+		for _, c := range m.sidebar.contacts {
+			msg, ok := latest[c.JID]
+			if !ok || !c.IsGroup || inUpdatesList(c) {
+				continue
+			}
+			c.LastMsg = MessageBody(msg)
+			c.LastMessageTime = msg.Timestamp
+			contacts = append(contacts, c)
+		}
+	}
+	return FilterSortChats(contacts, m.listOpts)
 }
 
 // selectedJID is the JID of the highlighted chat in the sidebar, or "".

@@ -480,46 +480,63 @@ func dedupe(cs []types.Contact) []types.Contact {
 	return out
 }
 
-func TestMentionsViewJumpsToMentionedMessage(t *testing.T) {
+func TestMentionsFilterShowsGroupsInTheChatList(t *testing.T) {
 	h := newHarness(t, 120, 34)
 
 	h.keys("5")
-	require.True(t, h.m.mentions.open)
+	require.Equal(t, FilterMentions, h.m.listOpts.Filter)
+	require.Len(t, h.m.visibleChats(), 1)
+	group := h.m.visibleChats()[0]
+	assert.Equal(t, "Platform Team", displayName(group))
+	assert.Equal(t, "@You can take a look at the test logs?", group.LastMsg)
+
 	screen := h.screen()
-	assert.Contains(t, screen, "Mentions")
-	assert.Contains(t, screen, "@You can take a look at the test logs?")
+	assert.Contains(t, screen, "filter: mentions")
 	assert.Contains(t, screen, "Platform Team")
-	assert.Contains(t, screen, "1 mentions")
+	assert.Contains(t, screen, "@You can take a look at the tes")
+	assert.NotContains(t, screen, "Enter: open chat at message")
 
 	h.keys("enter")
-	require.False(t, h.m.mentions.open)
 	assert.Equal(t, "120363000000000001@g.us", h.m.activeChat)
-	require.NotEmpty(t, h.m.highlightID)
-	found := false
-	for _, msg := range h.m.messages[h.m.activeChat] {
-		if msg.ID == h.m.highlightID {
-			found = true
-			assert.Contains(t, msg.Text, "take a look at the test logs")
-			break
-		}
-	}
-	assert.True(t, found, "jump loads the selected mention message")
+	assert.Empty(t, h.m.highlightID, "opening a filtered group uses normal chat navigation")
 }
 
-func TestFilterFiveOpensMentionsAndOtherFilterKeysReturnToChats(t *testing.T) {
+func TestFilterFiveSwitchesBetweenMentionsAndOtherChatFilters(t *testing.T) {
 	h := newHarness(t, 120, 34)
 	h.keys("5")
-	require.True(t, h.m.mentions.open)
-	assert.Contains(t, h.screen(), "Mentions")
+	require.Equal(t, FilterMentions, h.m.listOpts.Filter)
+	assert.Contains(t, h.screen(), "filter: mentions")
 
 	h.keys("4")
-	require.False(t, h.m.mentions.open)
 	assert.Equal(t, FilterUpdates, h.m.listOpts.Filter)
 	assert.Contains(t, h.screen(), "filter: updates")
 
 	h.keys("5")
-	require.True(t, h.m.mentions.open)
-	assert.Contains(t, h.screen(), "Mentions")
+	assert.Equal(t, FilterMentions, h.m.listOpts.Filter)
+	assert.Contains(t, h.screen(), "filter: mentions")
+}
+
+func TestMentionsFilterUsesLatestMentionPerGroup(t *testing.T) {
+	m := readyModel(t, 120, 34)
+	older := time.Date(2026, time.December, 24, 12, 0, 0, 0, time.Local)
+	newer := older.Add(time.Hour)
+	m.sidebar.contacts = []types.Contact{
+		{JID: "group@g.us", Name: "Team", IsGroup: true},
+		{JID: "other@g.us", Name: "Other group", IsGroup: true},
+		{JID: "person@s.whatsapp.net", Name: "Person"},
+	}
+	m.mentions.items = []types.Message{
+		{ID: "old", ChatJID: "group@g.us", Text: "Earlier mention", Timestamp: older, MentionedMe: true},
+		{ID: "new", ChatJID: "group@g.us", Text: "Latest mention", Timestamp: newer, MentionedMe: true},
+		{ID: "own", ChatJID: "other@g.us", Text: "My own mention", Timestamp: newer, MentionedMe: true, IsOwn: true},
+	}
+	m.listOpts.Filter = FilterMentions
+
+	visible := m.visibleChats()
+	require.Len(t, visible, 1)
+	assert.Equal(t, "Team", displayName(visible[0]))
+	assert.Equal(t, "Latest mention", visible[0].LastMsg)
+	assert.True(t, visible[0].LastMessageTime.Equal(newer))
 }
 
 func TestLayoutFitsTheTerminal(t *testing.T) {
