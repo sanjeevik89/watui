@@ -12,6 +12,7 @@ A high-fidelity, cross-platform Terminal User Interface (TUI) for WhatsApp, opti
 
 - **Fuzzy finder** (`Ctrl+K` or `/`): search every chat plus the messages of the open chat; all words must match, in any order
 - **Chat list views**: `1`/`2`/`3` all / direct / groups, `u` unread only, `o` sort (recent → unread first → A–Z)
+- **Mentions inbox** (`m`): browse messages that @mention you across group chats; open an entry to jump to it
 - **Live updates**: new messages appear without restarting; unread badges and a total in the status bar
 - **Notifications**: a sound and a desktop notification for new messages in chats you are not viewing (macOS, Linux, Windows); chats muted on your phone stay quiet and are marked `[muted]`
 - **Quoted replies**: `↑`/`↓` while typing (or `K`/`J` while browsing) pick a message, then send to reply to it
@@ -100,14 +101,17 @@ WaTUI now uses a **separation of concerns** architecture:
 | `/api/chats` | GET | List all contacts/chats |
 | `/api/messages` | GET | Get message history for a chat |
 | `/api/auth` | GET | Check authentication status |
+| `/api/mentions` | GET | List incoming group messages that mention you |
 | `/api/send` | POST | Send message (optional `reply_to_id` quotes a message) |
 | `/api/download` | POST | Download media |
 | `/api/updates` | GET | Messages stored after `?after=<cursor>` (live updates) |
 | `/api/read` | POST | Clear a chat's unread count and send read receipts |
 
 `/api/chats` returns chats newest first with `last_message`, `last_message_time` and
-`unread_count`; `/api/messages` returns message `id`, `media_type`, `filename` and
-`quoted_text`, oldest first. A reply also says who wrote the message it quotes: `quoted_from_me`,
+`unread_count`; `/api/messages` returns message `id`, `media_type`, `filename`, `quoted_text` and
+`mentioned_me`, oldest first. It accepts `message_id` to load context around an older message.
+`/api/mentions` returns incoming group messages that mention your account, newest first.
+A reply also says who wrote the message it quotes: `quoted_from_me`,
 or `quoted_sender_jid` and `quoted_sender_name` (named like senders, below). Rebuild the bridge
 after upgrading WaTUI — the TUI needs these fields and endpoints. The bridge migrates its
 existing `store/messages.db` automatically.

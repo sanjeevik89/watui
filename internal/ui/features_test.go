@@ -480,6 +480,32 @@ func dedupe(cs []types.Contact) []types.Contact {
 	return out
 }
 
+func TestMentionsViewJumpsToMentionedMessage(t *testing.T) {
+	h := newHarness(t, 120, 34)
+
+	h.keys("m")
+	require.True(t, h.m.mentions.open)
+	screen := h.screen()
+	assert.Contains(t, screen, "Mentions")
+	assert.Contains(t, screen, "@You can take a look at the test logs?")
+	assert.Contains(t, screen, "Platform Team")
+	assert.Contains(t, screen, "1 mentions")
+
+	h.keys("enter")
+	require.False(t, h.m.mentions.open)
+	assert.Equal(t, "120363000000000001@g.us", h.m.activeChat)
+	require.NotEmpty(t, h.m.highlightID)
+	found := false
+	for _, msg := range h.m.messages[h.m.activeChat] {
+		if msg.ID == h.m.highlightID {
+			found = true
+			assert.Contains(t, msg.Text, "take a look at the test logs")
+			break
+		}
+	}
+	assert.True(t, found, "jump loads the selected mention message")
+}
+
 func TestLayoutFitsTheTerminal(t *testing.T) {
 	for _, size := range [][2]int{{80, 24}, {100, 30}, {140, 45}} {
 		w, h := size[0], size[1]

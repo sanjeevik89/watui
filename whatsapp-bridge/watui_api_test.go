@@ -1,10 +1,12 @@
 package main
 
 import (
+	"fmt"
 	"testing"
 	"time"
 
 	waProto "go.mau.fi/whatsmeow/binary/proto"
+	"go.mau.fi/whatsmeow/types"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -97,6 +99,47 @@ func TestListMessagesOldestFirstWithIDs(t *testing.T) {
 	}
 	if msgs[1].QuotedText != "first" || !msgs[1].IsFromMe {
 		t.Fatalf("extras missing: %+v", msgs[1])
+	}
+}
+
+func TestListMentionsAndLoadOlderMessageContext(t *testing.T) {
+	s := newTestStore(t)
+	s.names = newNameResolver(fakeSelf{newFakeContacts(), []types.JID{pnMe, lidMe}})
+	now := time.Now()
+	group, direct := grp.String(), pnPriya.String()
+	s.StoreChat(group, "Platform Team", now)
+	s.StoreChat(direct, "Priya", now)
+	for i := 0; i < 7; i++ {
+		id := fmt.Sprintf("older-%d", i)
+		storeText(t, s, id, group, id, now.Add(-time.Duration(3+i)*time.Hour), false)
+	}
+	storeText(t, s, "target", group, "Please review this", now.Add(-4*time.Hour), false)
+	storeText(t, s, "own", group, "my own mention", now.Add(-time.Hour), true)
+	storeText(t, s, "direct", direct, "not a group mention", now, false)
+	for _, id := range []string{"target", "own", "direct"} {
+		chat := group
+		if id == "direct" {
+			chat = direct
+		}
+		if err := s.SetMessageMention(id, chat, true); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	mentions, err := s.ListMentions(500)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(mentions) != 1 || mentions[0].ID != "target" || mentions[0].ChatName != "Platform Team" || !mentions[0].MentionedMe {
+		t.Fatalf("ListMentions = %+v, want only the incoming group mention", mentions)
+	}
+
+	window, err := s.ListMessagesAround(group, "target", 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(window) != 3 || window[1].ID != "target" || window[1].Text != "Please review this" {
+		t.Fatalf("ListMessagesAround = %+v, want three messages centered on target", window)
 	}
 }
 

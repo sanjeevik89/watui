@@ -530,6 +530,9 @@ func handleMessage(client *whatsmeow.Client, messageStore *MessageStore, msg *ev
 		logger.Warnf("Failed to store message: %v", err)
 	} else {
 		messageStore.SetMessageExtras(msg.Info.ID, chatJID, extractQuote(msg.Message), msg.Info.Sender.ToNonAD().String(), pushName)
+		if err := messageStore.SetMessageMention(msg.Info.ID, chatJID, !msg.Info.IsFromMe && mentionsSelf(msg.Message, messageStore.names)); err != nil {
+			logger.Warnf("Failed to store mention metadata: %v", err)
+		}
 		messageStore.SetDirectPath(msg.Info.ID, chatJID, extractDirectPath(msg.Message))
 		if msg.Info.IsFromMe {
 			// Sending from another device means the chat has been read there
@@ -616,6 +619,7 @@ type MessageInfo struct {
 	QuotedSenderJID  string `json:"quoted_sender_jid,omitempty"`
 	QuotedSenderName string `json:"quoted_sender_name,omitempty"`
 	QuotedFromMe     bool   `json:"quoted_from_me,omitempty"`
+	MentionedMe      bool   `json:"mentioned_me,omitempty"`
 }
 
 // MessagesListResponse represents the response for the messages list API
@@ -763,7 +767,14 @@ func startRESTServer(ln net.Listener, listenAddr string, client *whatsmeow.Clien
 		}
 
 		// Get messages from the database (oldest first, with IDs and media info)
-		messages, err := messageStore.ListMessages(chatJID, limit)
+		messageID := r.URL.Query().Get("message_id")
+		var messages []MessageInfo
+		var err error
+		if messageID != "" {
+			messages, err = messageStore.ListMessagesAround(chatJID, messageID, limit)
+		} else {
+			messages, err = messageStore.ListMessages(chatJID, limit)
+		}
 		if err != nil {
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusInternalServerError)
@@ -1222,6 +1233,9 @@ func handleHistorySync(client *whatsmeow.Client, messageStore *MessageStore, his
 						pushName = cleanName(msg.Message.GetPushName())
 					}
 					messageStore.SetMessageExtras(msgID, chatJID, extractQuote(msg.Message.Message), senderJID, pushName)
+					if mentionErr := messageStore.SetMessageMention(msgID, chatJID, !isFromMe && mentionsSelf(msg.Message.Message, messageStore.names)); mentionErr != nil {
+						logger.Warnf("Failed to store history mention metadata: %v", mentionErr)
+					}
 					messageStore.SetDirectPath(msgID, chatJID, extractDirectPath(msg.Message.Message))
 					// Log successful message storage
 					if mediaType != "" {

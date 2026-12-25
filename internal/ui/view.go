@@ -654,6 +654,8 @@ func (m Model) View() string {
 			middle = overlay(middle, m.renderHelp(d), d.width, d.middleH)
 		case m.finder.open:
 			middle = overlay(middle, m.renderFinder(d), d.width, d.middleH)
+		case m.mentions.open:
+			middle = overlay(middle, m.renderMentions(d), d.width, d.middleH)
 		}
 	}
 
@@ -740,6 +742,8 @@ func (m Model) modeText() string {
 		return "WAITING FOR BRIDGE"
 	case m.help:
 		return "HELP · Keyboard shortcuts"
+	case m.mentions.open:
+		return "MENTIONS · Inbox"
 	case m.finder.open:
 		return "SEARCH · Fuzzy finder"
 	case m.picker.open:
@@ -782,6 +786,8 @@ func (m Model) keyHints() []keyHint {
 		return []keyHint{{"Esc", "close"}}
 	case m.finder.open:
 		return []keyHint{{"Enter", "open"}, {"↑↓", "move"}, {"Esc", "close"}, {"Ctrl+K", "toggle finder"}}
+	case m.mentions.open:
+		return []keyHint{{"Enter", "open message"}, {"↑↓", "move"}, {"Esc", "close"}}
 	case m.picker.open:
 		return []keyHint{{"Enter", "apply palette"}, {"↑↓", "preview"}, {"Esc", "back"}}
 	case m.mode == "input":
@@ -796,10 +802,10 @@ func (m Model) keyHints() []keyHint {
 			keyHint{"/", "Search"}, keyHint{"q", "Quit"})
 	case m.activeChat != "":
 		return []keyHint{{"Tab", "Write"}, {"↑↓", "Chats"}, {"Space/b", "Scroll"}, {"?", "Help"},
-			{"→", "Messages"}, {"K/J", "Quote"}, {"d", "Download"}, {"/", "Search"}, {"t", "Colours"}, {"q", "Quit"}}
+			{"→", "Messages"}, {"K/J", "Quote"}, {"d", "Download"}, {"/", "Search"}, {"m", "Mentions"}, {"t", "Colours"}, {"q", "Quit"}}
 	}
-	return []keyHint{{"↑↓", "Move"}, {"Enter", "Open"}, {"/", "Search"}, {"t", "Colours"}, {"?", "Help"},
-		{"1-4", "filter"}, {"u", "Unread"}, {"o", "sort"}, {"r", "Refresh"}, {"n/p", "Page"}, {"q", "Quit"}}
+	return []keyHint{{"↑↓", "Move"}, {"Enter", "Open"}, {"/", "Search"}, {"t", "Theme"}, {"?", "Help"},
+		{"1-4", "filter"}, {"u", "Unread"}, {"m", "Mentions"}, {"o", "sort"}, {"n/p", "Page"}, {"q", "Quit"}}
 }
 
 func (m Model) renderFooter(d layoutDims) string {
@@ -1204,6 +1210,59 @@ func (m Model) renderFinder(d layoutDims) string {
 	return boxStyled(st.accent.Bold(true).Render(" Search "), st.accent, w, h, body)
 }
 
+func (m Model) renderMentions(d layoutDims) string {
+	w := min(d.width-4, 100)
+	w = max(30, w)
+	h := max(8, d.middleH-2)
+	inner := w - 2
+	rows := max(1, (h-4)/2)
+	start := 0
+	if m.mentions.selected >= rows {
+		start = m.mentions.selected - rows + 1
+	}
+	body := make([]string, 0, h-2)
+	switch {
+	case m.mentions.loading:
+		body = append(body, st.dim.Render(" Loading mentions…"))
+	case len(m.mentions.items) == 0:
+		body = append(body, st.dim.Render(" No messages mention you yet."))
+	default:
+		for i := start; i < len(m.mentions.items) && i < start+rows; i++ {
+			item := m.mentions.items[i]
+			name := SanitizeLine(item.ChatName)
+			if name == "" {
+				name = FormatPeerLabel(item.ChatJID)
+			}
+			sender := SanitizeLine(item.SenderName)
+			if sender == "" {
+				sender = FormatPeerLabel(item.From)
+			}
+			title := fmt.Sprintf("%s · %s · %s", name, sender, item.Timestamp.Format("Jan 2 15:04"))
+			text := strings.TrimSpace(MessageBody(item))
+			if text == "" {
+				text = "[" + mediaKind(item.MediaType) + "]"
+			}
+			lineStyle := st.text
+			if i == m.mentions.selected {
+				lineStyle = st.selected
+				title, text = "› "+title, "  "+text
+			} else {
+				title, text = "  "+title, "  "+text
+			}
+			body = append(body, lineStyle.Render(fit(title, inner)), st.dim.Render(fit(text, inner)))
+		}
+	}
+	for len(body) < h-3 {
+		body = append(body, "")
+	}
+	meta := fmt.Sprintf("%d mentions", len(m.mentions.items))
+	if len(m.mentions.items) > 0 {
+		meta += "  ·  Enter: open chat at message"
+	}
+	body = append(body, st.dim.Render(fit(" "+meta+"  ·  Esc: close", inner)))
+	return boxStyled(st.accent.Bold(true).Render(" Mentions "), st.accent, w, h, body)
+}
+
 // ---- help ----
 
 // helpSections lists only keys that every keyboard has (Chromebook, Mac,
@@ -1218,7 +1277,7 @@ var helpSections = []struct {
 		{"space / b", "page down / up"},
 		{"ctrl+d / u", "half page down / up"}, {"g / G", "oldest / newest"},
 		{"K / J", "choose what to reply to"}, {"d", "download media"}, {"ctrl+o", "open the download"}}},
-	{"General", []keyHint{{"/", "search"}, {"t", "theme"}, {"?", "this help"}, {"q", "quit"},
+	{"General", []keyHint{{"/", "search"}, {"m", "mentions"}, {"t", "theme"}, {"?", "this help"}, {"q", "quit"},
 		{"ctrl+c", "quit, anytime"}}},
 	{"Writing", []keyHint{{"enter", "send"}, {"↑ / ↓", "choose what to reply to"},
 		{"esc", "cancel the reply, then stop"}, {"ctrl+k", "search"}}},

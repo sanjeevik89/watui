@@ -4,23 +4,24 @@ import "time"
 
 // Message represents a WhatsApp message
 type Message struct {
-	ID         string
-	From       string // JID (e.g., "1234567890@s.whatsapp.net")
-	Text       string
-	Timestamp  time.Time
-	Delivered  bool
-	Read       bool
-	MediaURL   string
-	IsOwn      bool   // True if this is the user's own message
-	ChatJID    string // Chat the message belongs to (set for live updates)
-	ChatName   string // Display name of that chat (set for live updates)
-	MediaType  string // "image", "video", "audio", "document" or "" for text
-	Filename   string // Media filename suggested by the bridge
-	QuotedText string // Snippet of the message this one replies to
-	QuotedFrom string // Name of the quoted message's author ("" if unknown or yours)
-	QuotedOwn  bool   // The quoted message is yours
-	SenderName string // Author's name as resolved by the bridge ("" if unknown or own)
-	ChatMuted  bool   // The chat is muted on your phone (set for live updates)
+	ID          string
+	From        string // JID (e.g., "1234567890@s.whatsapp.net")
+	Text        string
+	Timestamp   time.Time
+	Delivered   bool
+	Read        bool
+	MediaURL    string
+	IsOwn       bool   // True if this is the user's own message
+	ChatJID     string // Chat the message belongs to (set for live updates)
+	ChatName    string // Display name of that chat (set for live updates)
+	MediaType   string // "image", "video", "audio", "document" or "" for text
+	Filename    string // Media filename suggested by the bridge
+	QuotedText  string // Snippet of the message this one replies to
+	QuotedFrom  string // Name of the quoted message's author ("" if unknown or yours)
+	QuotedOwn   bool   // The quoted message is yours
+	SenderName  string // Author's name as resolved by the bridge ("" if unknown or own)
+	ChatMuted   bool   // The chat is muted on your phone (set for live updates)
+	MentionedMe bool   // This incoming message explicitly mentions the signed-in user
 }
 
 // Contact represents a WhatsApp contact
