@@ -8,7 +8,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// Business accounts are listed under Updates (key 4), not with people (#19).
+// Business accounts are listed under Updates (key 6), not with people (#19).
 func TestBusinessChatsAreListedUnderUpdates(t *testing.T) {
 	contacts := []types.Contact{
 		{JID: "15550100101@s.whatsapp.net", Name: "Ann"},
@@ -42,7 +42,7 @@ func TestBusinessChatsAreStillConversations(t *testing.T) {
 	parcel := mockParcel + "@s.whatsapp.net"
 	require.True(t, h.m.contacts[parcel].IsBusiness, "the mock bridge reports is_business")
 
-	h.keys("4")
+	h.keys("6")
 	screen := h.screen()
 	assert.Contains(t, lineWith(screen, "Swift Parcel"), "[biz]")
 	assert.Contains(t, lineWith(screen, "Northwind Bank"), "[biz]")

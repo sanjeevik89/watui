@@ -43,6 +43,29 @@ func contextInfo(msg *waProto.Message) *waProto.ContextInfo {
 	return nil
 }
 
+// mentionsAnyJID reports whether the message explicitly mentions one of the
+// supplied WhatsApp identities.
+func mentionsAnyJID(msg *waProto.Message, own []types.JID) bool {
+	ci := contextInfo(msg)
+	if ci == nil {
+		return false
+	}
+	for _, raw := range ci.GetMentionedJID() {
+		jid, err := types.ParseJID(raw)
+		if err != nil {
+			continue
+		}
+		jid = jid.ToNonAD()
+		for _, self := range own {
+			self = self.ToNonAD()
+			if jid.User == self.User && jid.Server == self.Server {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // extractQuote returns the quote of a reply, or a zero quoteInfo.
 func extractQuote(msg *waProto.Message) quoteInfo {
 	ci := contextInfo(msg)

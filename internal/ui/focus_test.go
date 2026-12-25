@@ -112,7 +112,7 @@ func TestMessageFocusEscTabAndTyping(t *testing.T) {
 // Status updates can't be replied to: the hints don't offer Tab, but → and d work.
 func TestMessageFocusInAReadOnlyChat(t *testing.T) {
 	h := newHarness(t, 140, 40)
-	h.keys("4")
+	h.keys("6")
 	h.open("Status")
 	h.keys("right")
 	assert.True(t, h.m.previewFocus)

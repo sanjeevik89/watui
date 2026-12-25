@@ -22,7 +22,8 @@ func fakeBridge(t *testing.T) (*BridgeClient, map[string]interface{}) {
 			"success": true,
 			"chats": []map[string]interface{}{
 				{"jid": "1@s.whatsapp.net", "name": "Ann", "last_message": "hi", "unread_count": 2, "last_message_time": 1700000000, "phone": "+1"},
-				{"jid": "g@g.us", "name": "Team", "is_group": true},
+				{"jid": "g@g.us", "name": "Team", "is_group": true,
+					"is_community": true, "is_archived": true, "is_mention": true},
 			},
 		})
 	})
@@ -76,6 +77,9 @@ func TestGetContactsDecodesUnreadPreviewAndTime(t *testing.T) {
 	assert.Equal(t, "hi", contacts[0].LastMsg)
 	assert.Equal(t, time.Unix(1700000000, 0), contacts[0].LastMessageTime)
 	assert.True(t, contacts[1].IsGroup)
+	assert.True(t, contacts[1].IsCommunity)
+	assert.True(t, contacts[1].IsArchived)
+	assert.True(t, contacts[1].IsMention)
 	assert.True(t, contacts[1].LastMessageTime.IsZero())
 	assert.Equal(t, "+1", contacts[0].Phone)
 	assert.Equal(t, "", contacts[1].Phone, "phone is optional")

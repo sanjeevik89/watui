@@ -7,31 +7,48 @@ import (
 	"github.com/sanjeevik89/watui/pkg/types"
 )
 
-// ChatFilter limits the chat list to a kind of chat (keys 1-4).
+// ChatFilter limits the chat list to a kind of chat (keys 1-7).
 type ChatFilter int
 
 const (
-	FilterAll     ChatFilter = iota // every chat except updates
-	FilterDirect                    // direct chats with people
-	FilterGroups                    // groups
-	FilterUpdates                   // status updates, channels and business accounts
+	FilterAll         ChatFilter = iota // every chat except updates
+	FilterMentions                      // chats with mentions for the user
+	FilterDirect                        // direct chats with people
+	FilterGroups                        // groups
+	FilterCommunities                   // community chats
+	FilterUpdates                       // status updates, channels and business accounts
+	FilterArchives                      // archived chats and groups
 )
 
 func (f ChatFilter) String() string {
 	switch f {
+	case FilterMentions:
+		return "Mentions"
 	case FilterDirect:
-		return "Direct"
+		return "DM"
 	case FilterGroups:
 		return "Groups"
+	case FilterCommunities:
+		return "Communities"
 	case FilterUpdates:
 		return "Updates"
+	case FilterArchives:
+		return "Archives"
 	default:
 		return "All"
 	}
 }
 
 // filterKeys maps the number keys to the chat filters.
-var filterKeys = map[string]ChatFilter{"1": FilterAll, "2": FilterDirect, "3": FilterGroups, "4": FilterUpdates}
+var filterKeys = map[string]ChatFilter{
+	"1": FilterAll,
+	"2": FilterMentions,
+	"3": FilterDirect,
+	"4": FilterGroups,
+	"5": FilterCommunities,
+	"6": FilterUpdates,
+	"7": FilterArchives,
+}
 
 // statusChatJID is the chat WhatsApp delivers status updates in. Each message
 // in it is someone's status; none of them is a conversation with you.
@@ -48,7 +65,7 @@ func isChannelChat(jid string) bool {
 
 // isUpdatesChat reports the chats WhatsApp keeps in its Updates tab, status
 // updates and channels: things to read, not conversations with you. They have
-// their own filter (key 4), are left out of "all", are never notified and
+// their own filter (key 6), are left out of "all", are never notified and
 // can't be written in.
 func isUpdatesChat(jid string) bool { return isStatusChat(jid) || isChannelChat(jid) }
 
@@ -58,7 +75,7 @@ func isBusinessChat(c types.Contact) bool {
 	return c.IsBusiness && !c.IsGroup && !isUpdatesChat(c.JID)
 }
 
-// inUpdatesList reports the chats listed under Updates (key 4) instead of with
+// inUpdatesList reports the chats listed under Updates (key 6) instead of with
 // all, direct and groups: status updates, channels and business accounts. Unlike
 // the other two, a business chat is still a conversation: it notifies, counts as
 // unread and can be written in, so only where it is listed follows this.
@@ -155,19 +172,31 @@ func FilterSortChats(contacts []types.Contact, opts ChatListOptions) []types.Con
 		updates := inUpdatesList(c)
 		switch opts.Filter {
 		case FilterAll:
-			if updates {
+			if updates || c.IsArchived {
+				continue
+			}
+		case FilterMentions:
+			if !c.IsMention || c.IsArchived {
 				continue
 			}
 		case FilterDirect:
-			if c.IsGroup || updates {
+			if c.IsGroup || updates || c.IsArchived {
 				continue
 			}
 		case FilterGroups:
-			if !c.IsGroup || updates {
+			if !c.IsGroup || c.IsCommunity || updates || c.IsArchived {
+				continue
+			}
+		case FilterCommunities:
+			if !c.IsCommunity || c.IsArchived {
 				continue
 			}
 		case FilterUpdates:
-			if !updates {
+			if !updates || c.IsArchived {
+				continue
+			}
+		case FilterArchives:
+			if !c.IsArchived {
 				continue
 			}
 		}

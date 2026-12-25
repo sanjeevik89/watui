@@ -173,7 +173,7 @@ type Model struct {
 	now   time.Time
 	nowFn func() time.Time
 
-	// Chat list view: filter (1-4), unread-only (u), sort (o)
+	// Chat list view: filter (1-7), unread-only (u), sort (o)
 	listOpts ChatListOptions
 
 	// Conversation state
@@ -973,7 +973,7 @@ func (m Model) handleNormalKey(key string) (Model, tea.Cmd) {
 			return m, m.selectContact()
 		}
 
-	case "1", "2", "3", "4":
+	case "1", "2", "3", "4", "5", "6", "7":
 		m.listOpts.Filter = filterKeys[key]
 		m.reselect(m.activeChat)
 
@@ -1526,7 +1526,7 @@ func (m Model) handleFinderKey(msg tea.KeyMsg) (Model, tea.Cmd) {
 // jumpTo opens a finder result: a chat, or a message in the open chat.
 func (m *Model) jumpTo(item finderItem) tea.Cmd {
 	if indexOfJID(m.visibleChats(), item.chatJID) == -1 {
-		// Make the chat selectable again; "all" leaves out updates
+		// Make the chat selectable again; All omits updates and archives.
 		m.listOpts.Filter = FilterAll
 		c, ok := m.contacts[item.chatJID]
 		if !ok {
@@ -1534,6 +1534,8 @@ func (m *Model) jumpTo(item finderItem) tea.Cmd {
 		}
 		if inUpdatesList(c) {
 			m.listOpts.Filter = FilterUpdates
+		} else if c.IsArchived {
+			m.listOpts.Filter = FilterArchives
 		}
 		m.listOpts.UnreadOnly = false
 	}
