@@ -52,6 +52,20 @@ func extractQuote(msg *waProto.Message) quoteInfo {
 	return quoteFromContext(ci)
 }
 
+// mentionsSelf reports whether the message explicitly mentions this account.
+func mentionsSelf(msg *waProto.Message, names *NameResolver) bool {
+	if msg == nil || names == nil {
+		return false
+	}
+	for _, mentioned := range contextInfo(msg).GetMentionedJID() {
+		jid, err := types.ParseJID(mentioned)
+		if err == nil && names.IsSelf(jid) {
+			return true
+		}
+	}
+	return false
+}
+
 // quoteFromContext is the quote a ContextInfo holds.
 func quoteFromContext(ci *waProto.ContextInfo) quoteInfo {
 	q := quoteInfo{ID: ci.GetStanzaID(), SenderJID: ci.GetParticipant(), Text: "[message]"}

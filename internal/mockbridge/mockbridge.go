@@ -73,6 +73,7 @@ type Message struct {
 	// set when it is yours. The author is named when the message is added.
 	QuotedFrom   string
 	QuotedFromMe bool
+	MentionedMe  bool
 	quotedName   string
 	seq          int64 // position in the update feed
 }
@@ -259,6 +260,7 @@ func (s *Server) Handler() http.Handler {
 	})
 	mux.HandleFunc("/api/chats", s.handleChats)
 	mux.HandleFunc("/api/messages", s.handleMessages)
+	mux.HandleFunc("/api/mentions", s.handleMentions)
 	mux.HandleFunc("/api/updates", s.handleUpdates)
 	mux.HandleFunc("/api/send", s.handleSend)
 	mux.HandleFunc("/api/read", s.handleRead)
@@ -315,6 +317,42 @@ func (s *Server) handleMessages(w http.ResponseWriter, r *http.Request) {
 		out = append(out, info(m))
 	}
 	writeJSON(w, http.StatusOK, whatsapp.MessagesResponse{Success: true, Messages: out})
+}
+
+func (s *Server) handleMentions(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"success": false, "message": "method not allowed"})
+		return
+	}
+	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+	if limit <= 0 || limit > 500 {
+		limit = 500
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var items []whatsapp.MentionInfo
+	for jid, messages := range s.msgs {
+		chat := s.chats[jid]
+		for _, m := range messages {
+			if !m.MentionedMe || m.FromMe || chat == nil || !chat.IsGroup {
+				continue
+			}
+			name := ""
+			if chat != nil {
+				name = chat.Name
+			}
+			items = append(items, whatsapp.MentionInfo{
+				MessageInfo: info(m),
+				ChatJID:     jid,
+				ChatName:    name,
+			})
+		}
+	}
+	sort.Slice(items, func(i, j int) bool { return items[i].Timestamp > items[j].Timestamp })
+	if len(items) > limit {
+		items = items[:limit]
+	}
+	writeJSON(w, http.StatusOK, whatsapp.MentionsResponse{Success: true, Mentions: items})
 }
 
 func (s *Server) handleUpdates(w http.ResponseWriter, r *http.Request) {
@@ -439,6 +477,7 @@ func info(m *Message) whatsapp.MessageInfo {
 		ID: m.ID, From: m.From, Text: m.Text, Timestamp: m.Time.Unix(), IsFromMe: m.FromMe,
 		MediaType: m.MediaType, Filename: m.Filename, QuotedText: m.QuotedText,
 		QuotedSenderName: m.quotedName, QuotedFromMe: m.QuotedText != "" && m.QuotedFromMe,
+		MentionedMe: m.MentionedMe,
 	}
 }
 

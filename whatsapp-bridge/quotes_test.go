@@ -5,7 +5,9 @@ import (
 	"testing"
 	"time"
 
+	waProto "go.mau.fi/whatsmeow/binary/proto"
 	"go.mau.fi/whatsmeow/types"
+	"google.golang.org/protobuf/proto"
 )
 
 // fakeSelf is a contact source that also knows who you are.
@@ -37,6 +39,30 @@ func TestIsSelfUnderEitherJID(t *testing.T) {
 	var none *NameResolver
 	if none.IsSelf(pnMe) {
 		t.Error("a nil resolver knows nobody")
+	}
+}
+
+func TestMentionsSelfUnderEitherJID(t *testing.T) {
+	resolver := newNameResolver(fakeSelf{newFakeContacts(), []types.JID{pnMe, lidMe}})
+	for _, jid := range []string{pnMe.String(), lidMe.String(), types.NewADJID(pnMe.User, 0, 7).String()} {
+		msg := &waProto.Message{ExtendedTextMessage: &waProto.ExtendedTextMessage{
+			ContextInfo: &waProto.ContextInfo{MentionedJID: []string{jid}},
+		}}
+		if !mentionsSelf(msg, resolver) {
+			t.Errorf("mentionsSelf(%s) = false", jid)
+		}
+	}
+	other := &waProto.Message{ExtendedTextMessage: &waProto.ExtendedTextMessage{
+		ContextInfo: &waProto.ContextInfo{MentionedJID: []string{pnPriya.String()}},
+	}}
+	if mentionsSelf(other, resolver) {
+		t.Error("mention of another participant counted as a self mention")
+	}
+	if mentionsSelf(&waProto.Message{Conversation: proto.String("plain")}, resolver) {
+		t.Error("plain message counted as a mention")
+	}
+	if mentionsSelf(nil, resolver) || mentionsSelf(&waProto.Message{}, nil) {
+		t.Error("missing message or resolver counted as a mention")
 	}
 }
 

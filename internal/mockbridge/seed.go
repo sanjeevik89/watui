@@ -159,6 +159,7 @@ func seed(s *Server, now time.Time) {
 		m{From: aisha, Text: "Already on it, PR coming up.", QuotedText: "Nice catch. Can we switch it to port 0 and read the address back?", QuotedFromMe: true, Time: ago(day + 2*time.Hour - 12*time.Minute)},
 		m{From: stray, Text: "Hi all, I'm the new SRE contractor. Marcus added me. 👋", Time: ago(4 * time.Hour)},
 		m{From: marcus, Text: "Welcome! Docs are pinned in the channel description.", QuotedText: "Hi all, I'm the new SRE contractor. Marcus added me. 👋", QuotedFrom: stray, Time: ago(4*time.Hour - 3*time.Minute)},
+		m{From: marcus, Text: "@You can take a look at the test logs?", MentionedMe: true, Time: ago(75 * time.Minute)},
 		m{From: jonas, MediaType: "image", Filename: "latency-dashboard.png", Time: ago(50 * time.Minute)},
 		m{From: jonas, Text: "p99 latency doubled after the 14:00 deploy. Anyone else seeing this?", Time: ago(49 * time.Minute)},
 		m{From: aisha, Text: "Yes, same on the EU cluster. Rolling back now.", Time: ago(45 * time.Minute)},
