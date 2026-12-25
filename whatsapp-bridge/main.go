@@ -48,6 +48,8 @@ type MessageStore struct {
 	db       *sql.DB
 	names    *NameResolver      // resolves chat and sender names when they are read; may be nil
 	settings chatSettingsSource // chats muted on your phone; may be nil
+	users    userInfoSource     // asked which direct chats are businesses; may be nil
+	business businessLookups    // the accounts already asked about
 }
 
 // Initialize message store
@@ -583,6 +585,9 @@ type ChatInfo struct {
 	// sent, so WaTUI can tell "not muted" from a bridge that doesn't know.
 	Muted      bool  `json:"muted"`
 	MutedUntil int64 `json:"muted_until,omitempty"`
+	// IsBusiness is true for a direct chat with a WhatsApp Business account.
+	// Always sent, like Muted.
+	IsBusiness bool `json:"is_business"`
 }
 
 // ChatsListResponse represents the response for the chats list API
@@ -888,6 +893,8 @@ func main() {
 	messageStore.names = newNameResolver(device)
 	// Mutes are read from whatsmeow's chat settings, kept in sync with your phone
 	messageStore.settings = device
+	// Business accounts: whatsmeow stores their names; ask about the rest once
+	messageStore.users = userSource(client)
 	nameRefresh := &debouncer{delay: 3 * time.Second, fn: func() { refreshNames(messageStore, logger) }}
 	var contactResync sync.Once
 

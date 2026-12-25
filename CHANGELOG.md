@@ -4,6 +4,20 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Changed - business accounts are listed under Updates (#19)
+
+- Chats with WhatsApp Business accounts (shops, banks, delivery services) moved from `1` (all)
+  and `2` (direct) to the Updates filter on `4`, with status updates and channels. Their rows are
+  tagged `[biz]` and the side pane's type says "business account".
+- Unlike status updates and channels, they are still conversations: they notify (unless muted
+  on your phone), count towards the "Unread" total, and you can reply, quote and download media.
+  Searching for one switches to Updates, as for channels.
+- Bridge: `/api/chats` adds `is_business`, always sent. A chat is a business when whatsmeow has
+  its verified business name (sent with its messages); direct chats without one are asked about
+  once, in the background, in batches of 50 phone numbers, and again a minute after an error.
+  An older bridge sends no `is_business`, and chats are listed as before.
+- The mock bridge has two businesses, Swift Parcel and Northwind Bank.
+
 ### Added - → moves into the open chat's messages (#13)
 
 - `→` moves the focus from the chat list to the open chat's messages; the preview pane's border

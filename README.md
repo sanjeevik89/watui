@@ -121,6 +121,16 @@ digits. `/api/chats` adds `phone` (+E.164, when known) and messages add `sender_
 `sender_name`; all three are optional. Names stored as bare numbers by older bridges are
 fixed on the next start, and if the address book was never synced the bridge fetches it once.
 
+**Business accounts.** Chats with WhatsApp Business accounts (shops, banks, delivery services)
+are listed under Updates (`4`) with a `[biz]` tag, next to status updates and channels, so
+`1` and `2` are for people. They are still conversations: they notify (mute them on your phone
+to silence them), count towards the unread total, and you can reply and download their media.
+A contact who uses the WhatsApp Business app for their own shop counts as a business too, as
+on your phone. The bridge knows a business from the verified name WhatsApp sends with its
+messages; for a direct chat it has no such name for yet, it asks WhatsApp once, in the
+background. `/api/chats` adds `is_business` (always sent); with an older bridge, chats are
+listed as before.
+
 ## 🚀 Quick Start
 
 ### Prerequisites
@@ -226,7 +236,7 @@ letters, `Space`, `Enter`, `Esc`, `Tab`, the arrows and `Ctrl`+letter. Nothing n
 |-----|--------|
 | `↑` / `↓` or `k` / `j` | Previous / next chat (opens it) |
 | `n` / `p` | Next / previous page of chats |
-| `1` / `2` / `3` / `4` | All chats (without updates) / direct messages / groups / updates: status updates and channels |
+| `1` / `2` / `3` / `4` | All chats (without updates) / direct messages / groups / updates: status updates, channels and business accounts |
 | `u` | Toggle unread-only |
 | `o` | Cycle sort: recent → unread first → A–Z |
 | `r` | Reload chats and the open conversation |

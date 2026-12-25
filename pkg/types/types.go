@@ -41,6 +41,9 @@ type Contact struct {
 	Muted      bool
 	MutedUntil time.Time
 	MuteKnown  bool
+	// IsBusiness is true for a direct chat with a WhatsApp Business account. It
+	// is listed under Updates, but notifies and can be written in like any chat.
+	IsBusiness bool
 }
 
 // ConnectionStatus represents the connection state

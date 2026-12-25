@@ -12,9 +12,9 @@ type ChatFilter int
 
 const (
 	FilterAll     ChatFilter = iota // every chat except updates
-	FilterDirect                    // direct chats
+	FilterDirect                    // direct chats with people
 	FilterGroups                    // groups
-	FilterUpdates                   // status updates and channels
+	FilterUpdates                   // status updates, channels and business accounts
 )
 
 func (f ChatFilter) String() string {
@@ -52,12 +52,25 @@ func isChannelChat(jid string) bool {
 // can't be written in.
 func isUpdatesChat(jid string) bool { return isStatusChat(jid) || isChannelChat(jid) }
 
+// isBusinessChat reports a direct chat with a WhatsApp Business account (a shop,
+// a bank, a delivery service), as the bridge reports it.
+func isBusinessChat(c types.Contact) bool {
+	return c.IsBusiness && !c.IsGroup && !isUpdatesChat(c.JID)
+}
+
+// inUpdatesList reports the chats listed under Updates (key 4) instead of with
+// all, direct and groups: status updates, channels and business accounts. Unlike
+// the other two, a business chat is still a conversation: it notifies, counts as
+// unread and can be written in, so only where it is listed follows this.
+func inUpdatesList(c types.Contact) bool { return isUpdatesChat(c.JID) || isBusinessChat(c) }
+
 // manyAuthors reports chats whose messages come from different people, so each
 // message is shown with its author: groups and status updates. A channel posts
 // as itself.
 func manyAuthors(c types.Contact) bool { return c.IsGroup || isStatusChat(c.JID) }
 
-// chatKind names a chat's kind: "direct", "group", "status" or "channel".
+// chatKind names a chat's kind: "direct", "business", "group", "status" or
+// "channel".
 func chatKind(c types.Contact) string {
 	switch {
 	case isStatusChat(c.JID):
@@ -66,12 +79,14 @@ func chatKind(c types.Contact) string {
 		return "channel"
 	case c.IsGroup:
 		return "group"
+	case isBusinessChat(c):
+		return "business"
 	}
 	return "direct"
 }
 
-// kindTag is the short kind shown next to a chat's name: dm, grp, status or
-// channel.
+// kindTag is the short kind shown next to a chat's name: dm, biz, grp, status
+// or channel.
 func kindTag(c types.Contact) string {
 	switch {
 	case isStatusChat(c.JID):
@@ -80,6 +95,8 @@ func kindTag(c types.Contact) string {
 		return "channel"
 	case c.IsGroup:
 		return "grp"
+	case isBusinessChat(c):
+		return "biz"
 	}
 	return "dm"
 }
@@ -93,6 +110,8 @@ func kindLabel(c types.Contact) string {
 		return "channel"
 	case c.IsGroup:
 		return "group"
+	case isBusinessChat(c):
+		return "business account"
 	}
 	return "direct message"
 }
@@ -133,7 +152,7 @@ type ChatListOptions struct {
 func FilterSortChats(contacts []types.Contact, opts ChatListOptions) []types.Contact {
 	out := make([]types.Contact, 0, len(contacts))
 	for _, c := range contacts {
-		updates := isUpdatesChat(c.JID)
+		updates := inUpdatesList(c)
 		switch opts.Filter {
 		case FilterAll:
 			if updates {

@@ -16,6 +16,8 @@ const (
 	nora   = "15550100110"
 	ravi   = "15550100111"
 	stray  = "15550100150" // group member who is not in your contacts
+	parcel = "15550100160" // business accounts
+	bank   = "15550100161"
 	cold   = "15550100199" // direct chat with no saved name
 
 	groupPlatform = "120363000000000001@g.us"
@@ -69,6 +71,9 @@ func seed(s *Server, now time.Time) {
 		{JID: groupFlat, Name: "Flat 4B", IsGroup: true, Members: []string{jonas, ravi}},
 		{JID: statusBroadcast, Name: "Status"},
 		{JID: channelTips, Name: "Terminal Tips"},
+		// WhatsApp Business accounts: listed under Updates, still conversations
+		{JID: dm(parcel), Name: "Swift Parcel", IsBusiness: true},
+		{JID: dm(bank), Name: "Northwind Bank", IsBusiness: true},
 	}
 	for _, c := range chats {
 		cc := c
@@ -201,4 +206,15 @@ func seed(s *Server, now time.Time) {
 		m{From: channelTipsID, Text: "New post: ten git aliases worth keeping", Time: ago(55 * time.Minute)},
 	)
 	s.chats[channelTips].Unread = 3
+
+	// Businesses write to you, and you can answer them
+	add(dm(parcel),
+		m{From: parcel, Text: "Your parcel SP-2941 has been dispatched.", Time: ago(day + 2*time.Hour)},
+		m{FromMe: true, Text: "Can you leave it with the neighbour at 4A?", Time: ago(day + time.Hour)},
+		m{From: parcel, Text: "Noted. Your parcel SP-2941 is out for delivery today, 2–4 pm.", Time: ago(35 * time.Minute)},
+	)
+	add(dm(bank),
+		m{From: bank, MediaType: "document", Filename: "statement-november.pdf", Time: ago(3 * day)},
+		m{From: bank, Text: "Your card ending 4821 was used for $12.40 at Corner Cafe.", Time: ago(5 * time.Hour)},
+	)
 }

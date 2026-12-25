@@ -16,7 +16,12 @@ const (
 	mockStatus    = "status@broadcast"
 	mockChannelID = "120363000000000099"
 	mockChannel   = mockChannelID + "@newsletter"
+	mockParcel    = "15550100160" // business accounts
+	mockBank      = "15550100161"
 )
+
+// mockUpdates is what the mock bridge lists under Updates (key 4), newest first.
+var mockUpdates = []string{"Status", "Swift Parcel", "Terminal Tips", "Northwind Bank"}
 
 func chatNames(contacts []types.Contact) []string {
 	names := make([]string, 0, len(contacts))
@@ -71,10 +76,11 @@ func TestKeyFourListsStatusUpdatesAndChannels(t *testing.T) {
 		names := chatNames(h.m.visibleChats())
 		assert.NotContains(t, names, "Status", "filter %s leaves out status updates", k)
 		assert.NotContains(t, names, "Terminal Tips", "filter %s leaves out channels", k)
+		assert.NotContains(t, names, "Swift Parcel", "filter %s leaves out business accounts", k)
 	}
 
 	h.keys("4")
-	require.Equal(t, []string{"Status", "Terminal Tips"}, chatNames(h.m.visibleChats()))
+	require.Equal(t, mockUpdates, chatNames(h.m.visibleChats()))
 	screen := h.screen()
 	assert.Contains(t, screen, "filter: updates")
 	assert.Contains(t, screen, "[status]")
@@ -190,6 +196,6 @@ func TestSearchingForAnUpdateSwitchesToTheUpdatesFilter(t *testing.T) {
 		h.run(h.m.jumpTo(finderItem{kind: finderChat, chatJID: jid}))
 		assert.Equal(t, FilterUpdates, h.m.listOpts.Filter)
 		assert.Equal(t, jid, h.m.activeChat)
-		assert.Equal(t, []string{"Status", "Terminal Tips"}, chatNames(h.m.visibleChats()))
+		assert.Equal(t, mockUpdates, chatNames(h.m.visibleChats()))
 	}
 }

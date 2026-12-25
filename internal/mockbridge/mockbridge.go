@@ -49,6 +49,8 @@ type Chat struct {
 	// MutedUntil mutes the chat as if on your phone: Unix seconds, -1 for
 	// "always", 0 for not muted.
 	MutedUntil int64
+	// IsBusiness makes a direct chat a WhatsApp Business account.
+	IsBusiness bool
 }
 
 // muted reports whether the chat is muted at now.
@@ -222,8 +224,9 @@ func (s *Server) Chatter(interval time.Duration, stop <-chan struct{}) {
 		case <-t.C:
 			s.mu.Lock()
 			jids := make([]string, 0, len(s.chats))
-			for jid := range s.chats {
-				if jid != statusBroadcast && jid != channelTips { // chatter is conversation, not updates
+			for jid, c := range s.chats {
+				// Chatter is people talking: not updates, and not businesses
+				if jid != statusBroadcast && jid != channelTips && !c.IsBusiness {
 					jids = append(jids, jid)
 				}
 			}
@@ -270,7 +273,8 @@ func (s *Server) handleChats(w http.ResponseWriter, r *http.Request) {
 	now := s.opts.Now()
 	for _, c := range s.chats {
 		muted := c.muted(now)
-		info := whatsapp.ChatInfo{JID: c.JID, Name: c.Name, IsGroup: c.IsGroup, Unread: c.Unread, Muted: &muted}
+		info := whatsapp.ChatInfo{JID: c.JID, Name: c.Name, IsGroup: c.IsGroup, Unread: c.Unread, Muted: &muted,
+			IsBusiness: c.IsBusiness}
 		if muted {
 			info.MutedUntil = c.MutedUntil
 		}
