@@ -483,7 +483,7 @@ func dedupe(cs []types.Contact) []types.Contact {
 func TestMentionsViewJumpsToMentionedMessage(t *testing.T) {
 	h := newHarness(t, 120, 34)
 
-	h.keys("m")
+	h.keys("5")
 	require.True(t, h.m.mentions.open)
 	screen := h.screen()
 	assert.Contains(t, screen, "Mentions")
@@ -504,6 +504,22 @@ func TestMentionsViewJumpsToMentionedMessage(t *testing.T) {
 		}
 	}
 	assert.True(t, found, "jump loads the selected mention message")
+}
+
+func TestFilterFiveOpensMentionsAndOtherFilterKeysReturnToChats(t *testing.T) {
+	h := newHarness(t, 120, 34)
+	h.keys("5")
+	require.True(t, h.m.mentions.open)
+	assert.Contains(t, h.screen(), "Mentions")
+
+	h.keys("4")
+	require.False(t, h.m.mentions.open)
+	assert.Equal(t, FilterUpdates, h.m.listOpts.Filter)
+	assert.Contains(t, h.screen(), "filter: updates")
+
+	h.keys("5")
+	require.True(t, h.m.mentions.open)
+	assert.Contains(t, h.screen(), "Mentions")
 }
 
 func TestLayoutFitsTheTerminal(t *testing.T) {

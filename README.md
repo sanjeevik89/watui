@@ -11,8 +11,8 @@ A high-fidelity, cross-platform Terminal User Interface (TUI) for WhatsApp, opti
 ### New in v0.7.0 (ported from [gtchakama/wa-tui](https://github.com/gtchakama/wa-tui))
 
 - **Fuzzy finder** (`Ctrl+K` or `/`): search every chat plus the messages of the open chat; all words must match, in any order
-- **Chat list views**: `1`/`2`/`3` all / direct / groups, `u` unread only, `o` sort (recent → unread first → A–Z)
-- **Mentions inbox** (`m`): browse messages that @mention you across group chats; open an entry to jump to it
+- **Chat list views**: `1`/`2`/`3`/`4`/`5` all / direct / groups / updates / mentions, `u` unread only, `o` sort (recent → unread first → A–Z)
+- **Mentions inbox** (`5`): browse messages that @mention you across group chats; open an entry to jump to it
 - **Live updates**: new messages appear without restarting; unread badges and a total in the status bar
 - **Notifications**: a sound and a desktop notification for new messages in chats you are not viewing (macOS, Linux, Windows); chats muted on your phone stay quiet and are marked `[muted]`
 - **Quoted replies**: `↑`/`↓` while typing (or `K`/`J` while browsing) pick a message, then send to reply to it

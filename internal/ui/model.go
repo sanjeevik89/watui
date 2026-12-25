@@ -71,8 +71,15 @@ func (m Model) loadMessagesAroundCmd(jid, messageID string) tea.Cmd {
 
 func (m Model) handleMentionsKey(key string) (Model, tea.Cmd) {
 	switch key {
-	case "esc", "m":
+	case "esc":
 		m.mentions.open = false
+	case "1", "2", "3", "4":
+		m.mentions.open = false
+		return m.handleNormalKey(key)
+	case "5":
+		m.mentions.loading = true
+		m.mentions.selected = 0
+		return m, m.loadMentionsCmd()
 	case "up", "k":
 		if m.mentions.selected > 0 {
 			m.mentions.selected--
@@ -233,7 +240,7 @@ type Model struct {
 	now   time.Time
 	nowFn func() time.Time
 
-	// Chat list view: filter (1-4), unread-only (u), sort (o)
+	// Chat list view: filters (1-5), unread-only (u), sort (o)
 	listOpts ChatListOptions
 
 	// Conversation state
@@ -1029,7 +1036,7 @@ func (m Model) handleNormalKey(key string) (Model, tea.Cmd) {
 
 	case "?":
 		m.help = true
-	case "m":
+	case "5":
 		m.mentions.open = true
 		m.mentions.loading = true
 		m.mentions.selected = 0

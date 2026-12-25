@@ -787,7 +787,7 @@ func (m Model) keyHints() []keyHint {
 	case m.finder.open:
 		return []keyHint{{"Enter", "open"}, {"↑↓", "move"}, {"Esc", "close"}, {"Ctrl+K", "toggle finder"}}
 	case m.mentions.open:
-		return []keyHint{{"Enter", "open message"}, {"↑↓", "move"}, {"Esc", "close"}}
+		return []keyHint{{"Enter", "open message"}, {"↑↓", "move"}, {"1-4", "other filters"}, {"Esc", "close"}}
 	case m.picker.open:
 		return []keyHint{{"Enter", "apply palette"}, {"↑↓", "preview"}, {"Esc", "back"}}
 	case m.mode == "input":
@@ -802,10 +802,10 @@ func (m Model) keyHints() []keyHint {
 			keyHint{"/", "Search"}, keyHint{"q", "Quit"})
 	case m.activeChat != "":
 		return []keyHint{{"Tab", "Write"}, {"↑↓", "Chats"}, {"Space/b", "Scroll"}, {"?", "Help"},
-			{"→", "Messages"}, {"K/J", "Quote"}, {"d", "Download"}, {"/", "Search"}, {"m", "Mentions"}, {"t", "Colours"}, {"q", "Quit"}}
+			{"→", "Messages"}, {"K/J", "Quote"}, {"d", "Download"}, {"/", "Search"}, {"5", "Mentions"}, {"t", "Colours"}, {"q", "Quit"}}
 	}
 	return []keyHint{{"↑↓", "Move"}, {"Enter", "Open"}, {"/", "Search"}, {"t", "Theme"}, {"?", "Help"},
-		{"1-4", "filter"}, {"u", "Unread"}, {"m", "Mentions"}, {"o", "sort"}, {"n/p", "Page"}, {"q", "Quit"}}
+		{"1-5", "views"}, {"u", "Unread"}}
 }
 
 func (m Model) renderFooter(d layoutDims) string {
@@ -1043,7 +1043,7 @@ func (m Model) renderMeta(d layoutDims) string {
 		[]seg{title("last activity"), plain(stamp(c.LastMessageTime))},
 		[]seg{title("actions"), plain("Enter open chat"), plain("↑↓ / j k move"), plain("/ search · t colours"),
 			plain("r reload list"), plain("n/p page")},
-		[]seg{{"filters: 1 all · 2 direct · 3 groups · 4 updates · u unread", st.accent}},
+		[]seg{{"filters: 1 all · 2 direct · 3 groups · 4 updates · 5 mentions · u unread", st.accent}},
 	)
 	return box(paneLabel("meta"), false, d.sideW, d.middleH, infoLines(inner, rows...))
 }
@@ -1272,12 +1272,12 @@ var helpSections = []struct {
 	keys  []keyHint
 }{
 	{"Chats", []keyHint{{"↑ ↓  k j", "previous / next chat"}, {"n / p", "next / previous page"},
-		{"1 2 3 4", "all, dm, grp, updates"}, {"u", "unread only"}, {"o", "sort order"}, {"r", "reload"}}},
+		{"1-5", "filters incl. mentions"}, {"u", "unread only"}, {"o", "sort order"}, {"r", "reload"}}},
 	{"Conversation", []keyHint{{"tab  enter", "write a message"}, {"→ then ↑ ↓", "pick a message (← back)"},
 		{"space / b", "page down / up"},
 		{"ctrl+d / u", "half page down / up"}, {"g / G", "oldest / newest"},
 		{"K / J", "choose what to reply to"}, {"d", "download media"}, {"ctrl+o", "open the download"}}},
-	{"General", []keyHint{{"/", "search"}, {"m", "mentions"}, {"t", "theme"}, {"?", "this help"}, {"q", "quit"},
+	{"General", []keyHint{{"/", "search"}, {"5", "mentions"}, {"t", "theme"}, {"?", "this help"}, {"q", "quit"},
 		{"ctrl+c", "quit, anytime"}}},
 	{"Writing", []keyHint{{"enter", "send"}, {"↑ / ↓", "choose what to reply to"},
 		{"esc", "cancel the reply, then stop"}, {"ctrl+k", "search"}}},
