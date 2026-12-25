@@ -799,7 +799,7 @@ func (m Model) keyHints() []keyHint {
 			{"→", "Messages"}, {"K/J", "Quote"}, {"d", "Download"}, {"/", "Search"}, {"t", "Colours"}, {"q", "Quit"}}
 	}
 	return []keyHint{{"↑↓", "Move"}, {"Enter", "Open"}, {"/", "Search"}, {"t", "Colours"}, {"?", "Help"},
-		{"1-4", "filter"}, {"u", "Unread"}, {"o", "sort"}, {"r", "Refresh"}, {"n/p", "Page"}, {"q", "Quit"}}
+		{"1-7", "filter"}, {"u", "Unread"}, {"o", "sort"}, {"r", "Refresh"}, {"n/p", "Page"}, {"q", "Quit"}}
 }
 
 func (m Model) renderFooter(d layoutDims) string {
@@ -1037,7 +1037,7 @@ func (m Model) renderMeta(d layoutDims) string {
 		[]seg{title("last activity"), plain(stamp(c.LastMessageTime))},
 		[]seg{title("actions"), plain("Enter open chat"), plain("↑↓ / j k move"), plain("/ search · t colours"),
 			plain("r reload list"), plain("n/p page")},
-		[]seg{{"filters: 1 all · 2 direct · 3 groups · 4 updates · u unread", st.accent}},
+		[]seg{{"filters: 1 all · 2 mentions · 3 dm · 4 groups · 5 communities · 6 updates · 7 archives · u unread", st.accent}},
 	)
 	return box(paneLabel("meta"), false, d.sideW, d.middleH, infoLines(inner, rows...))
 }

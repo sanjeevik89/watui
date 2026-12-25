@@ -40,10 +40,13 @@ type Options struct {
 
 // Chat is one conversation held by the mock.
 type Chat struct {
-	JID     string
-	Name    string
-	IsGroup bool
-	Unread  int
+	JID         string
+	Name        string
+	IsGroup     bool
+	IsCommunity bool
+	IsArchived  bool
+	IsMention   bool
+	Unread      int
 	// Members are the sender numbers that talk in a group (for chatter).
 	Members []string
 	// MutedUntil mutes the chat as if on your phone: Unix seconds, -1 for
@@ -274,7 +277,7 @@ func (s *Server) handleChats(w http.ResponseWriter, r *http.Request) {
 	for _, c := range s.chats {
 		muted := c.muted(now)
 		info := whatsapp.ChatInfo{JID: c.JID, Name: c.Name, IsGroup: c.IsGroup, Unread: c.Unread, Muted: &muted,
-			IsBusiness: c.IsBusiness}
+			IsBusiness: c.IsBusiness, IsCommunity: c.IsCommunity, IsArchived: c.IsArchived, IsMention: c.IsMention}
 		if muted {
 			info.MutedUntil = c.MutedUntil
 		}

@@ -102,10 +102,10 @@ func TestDraftsAreKeptPerChat(t *testing.T) {
 func TestFilterUnreadAndSortKeys(t *testing.T) {
 	m := readyModel(t, 100, 30)
 
-	m = press(m, "3")
+	m = press(m, "4")
 	assert.Equal(t, []string{"123456789@g.us"}, jids(m.visibleChats()))
 
-	m = press(m, "2")
+	m = press(m, "3")
 	assert.Len(t, m.visibleChats(), 9)
 
 	m = press(m, "1", "u")
@@ -121,6 +121,17 @@ func TestFilterUnreadAndSortKeys(t *testing.T) {
 	assert.Contains(t, view, "sort: alpha")
 	assert.Contains(t, view, "unread_only on")
 	assert.Contains(t, view, "CHATS (all · unread · A-Z)")
+}
+
+func TestFilterNumberKeysFollowRequestedOrder(t *testing.T) {
+	m := readyModel(t, 100, 30)
+	for key, want := range map[string]ChatFilter{
+		"1": FilterAll, "2": FilterMentions, "3": FilterDirect, "4": FilterGroups,
+		"5": FilterCommunities, "6": FilterUpdates, "7": FilterArchives,
+	} {
+		m = press(m, key)
+		assert.Equal(t, want, m.listOpts.Filter, "key %s selects %s", key, want)
+	}
 }
 
 func TestPaginationOpensTheChatOnTheNewPage(t *testing.T) {
@@ -198,7 +209,7 @@ func TestFinderOpensChatsAndJumpsToMessages(t *testing.T) {
 func TestFinderSelectsChatHiddenByFilter(t *testing.T) {
 	m := press(readyModel(t, 100, 30), "3", "ctrl+k", "bob", "enter")
 	assert.Equal(t, "9876543210@s.whatsapp.net", m.activeChat)
-	assert.Equal(t, FilterAll, m.listOpts.Filter, "filter resets so the chat is selectable")
+	assert.Equal(t, FilterDirect, m.listOpts.Filter, "direct chat remains selectable in the DM filter")
 	assert.Equal(t, m.activeChat, m.selectedJID())
 }
 

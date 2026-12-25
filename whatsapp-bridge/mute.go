@@ -60,6 +60,32 @@ func (s *MessageStore) mutedUntil(ctx context.Context, chatJID string, now time.
 	return until
 }
 
+// isArchived follows the phone's synchronized local chat setting, checking
+// both the stored JID and its phone/LID alternative.
+func (s *MessageStore) isArchived(ctx context.Context, chatJID string) bool {
+	if s.settings == nil {
+		return false
+	}
+	jid, err := types.ParseJID(chatJID)
+	if err != nil || jid.IsEmpty() {
+		return false
+	}
+	jid = jid.ToNonAD()
+	jids := []types.JID{jid}
+	if jid.Server == types.DefaultUserServer || jid.Server == types.HiddenUserServer {
+		if alt, err := s.settings.GetAltJID(ctx, jid); err == nil && !alt.IsEmpty() {
+			jids = append(jids, alt.ToNonAD())
+		}
+	}
+	for _, candidate := range jids {
+		settings, err := s.settings.GetChatSettings(ctx, candidate)
+		if err == nil && settings.Found && settings.Archived {
+			return true
+		}
+	}
+	return false
+}
+
 // describeMute is the bridge log line for a mute or unmute made on your phone,
 // so the log shows that it reached the bridge. whatsmeow has already stored it
 // by then, and the API reads it on every request.

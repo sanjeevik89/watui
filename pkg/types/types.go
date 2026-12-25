@@ -28,6 +28,9 @@ type Contact struct {
 	JID             string // Unique identifier
 	Name            string
 	IsGroup         bool
+	IsCommunity     bool
+	IsArchived      bool
+	IsMention       bool
 	Presence        bool
 	Icon            string // "🟢" for online, "⚫" for offline
 	LastMsg         string

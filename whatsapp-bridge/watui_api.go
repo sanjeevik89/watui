@@ -25,6 +25,9 @@ import (
 func (store *MessageStore) migrate() error {
 	alters := []string{
 		"ALTER TABLE chats ADD COLUMN unread_count INTEGER NOT NULL DEFAULT 0",
+		"ALTER TABLE chats ADD COLUMN has_mention INTEGER NOT NULL DEFAULT 0",
+		"ALTER TABLE chats ADD COLUMN is_community INTEGER NOT NULL DEFAULT 0",
+		"ALTER TABLE chats ADD COLUMN community_known INTEGER NOT NULL DEFAULT 0",
 		"ALTER TABLE messages ADD COLUMN quoted_text TEXT",
 		"ALTER TABLE messages ADD COLUMN sender_jid TEXT",
 		"ALTER TABLE messages ADD COLUMN sender_name TEXT",
@@ -51,7 +54,16 @@ func (store *MessageStore) AddUnread(chatJID string, n int) error {
 
 // SetUnread overwrites a chat's unread counter (history sync, read receipts).
 func (store *MessageStore) SetUnread(chatJID string, n int) error {
-	_, err := store.db.Exec("UPDATE chats SET unread_count = ? WHERE jid = ?", n, chatJID)
+	_, err := store.db.Exec(
+		"UPDATE chats SET unread_count = ?, has_mention = CASE WHEN ? = 0 THEN 0 ELSE has_mention END WHERE jid = ?",
+		n, n, chatJID,
+	)
+	return err
+}
+
+// SetMentioned marks a chat with an unread mention, or clears that marker.
+func (store *MessageStore) SetMentioned(chatJID string, mentioned bool) error {
+	_, err := store.db.Exec("UPDATE chats SET has_mention = ? WHERE jid = ?", mentioned, chatJID)
 	return err
 }
 
@@ -76,6 +88,7 @@ func (store *MessageStore) ListChats(limit int) ([]ChatInfo, error) {
 	}
 	rows, err := store.db.Query(`
 		SELECT c.jid, COALESCE(c.name, ''), c.last_message_time, COALESCE(c.unread_count, 0),
+			COALESCE(c.has_mention, 0), COALESCE(c.is_community, 0), COALESCE(c.community_known, 0),
 			COALESCE((
 				SELECT CASE WHEN COALESCE(m.content, '') <> '' THEN m.content ELSE '[' || m.media_type || ']' END
 				FROM messages m WHERE m.chat_jid = c.jid
@@ -96,10 +109,16 @@ func (store *MessageStore) ListChats(limit int) ([]ChatInfo, error) {
 	for rows.Next() {
 		var c ChatInfo
 		var last sql.NullTime
-		if err := rows.Scan(&c.JID, &c.Name, &last, &c.Unread, &c.LastMsg); err != nil {
+		var communityKnown bool
+		if err := rows.Scan(&c.JID, &c.Name, &last, &c.Unread, &c.IsMention, &c.IsCommunity, &communityKnown, &c.LastMsg); err != nil {
 			return nil, err
 		}
+		c.IsGroup = strings.HasSuffix(c.JID, "@g.us")
 		c.Name = store.names.ChatName(ctx, c.JID, c.Name)
+		c.IsArchived = store.isArchived(ctx, c.JID)
+		if c.IsGroup && !communityKnown {
+			store.lookupCommunity(c.JID)
+		}
 		if jid, err := types.ParseJID(c.JID); err == nil && jid.Server != types.GroupServer {
 			c.Phone = store.names.Phone(ctx, jid)
 			if store.names.IsBusiness(ctx, jid) {
@@ -114,10 +133,10 @@ func (store *MessageStore) ListChats(limit int) ([]ChatInfo, error) {
 		if last.Valid {
 			c.LastMessageTime = last.Time.Unix()
 		}
-		c.IsGroup = strings.HasSuffix(c.JID, "@g.us")
 		c.Presence = true // presence is not tracked yet
 		chats = append(chats, c)
 	}
+
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
@@ -133,6 +152,50 @@ func (store *MessageStore) ListChats(limit int) ([]ChatInfo, error) {
 		}
 	}
 	return chats, nil
+}
+
+// lookupCommunity requests group metadata once in the background so listing
+// chats does not block on a WhatsApp network round trip.
+func (store *MessageStore) lookupCommunity(chatJID string) {
+	if store.groups == nil {
+		return
+	}
+	store.communityMu.Lock()
+	if store.communityTried[chatJID] {
+		store.communityMu.Unlock()
+		return
+	}
+	store.communityTried[chatJID] = true
+	store.communityMu.Unlock()
+
+	go func() {
+		jid, err := types.ParseJID(chatJID)
+		if err != nil {
+			return
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), groupLookupTimeout)
+		defer cancel()
+		info, err := store.groups.GetGroupInfo(ctx, jid)
+		if err != nil || info == nil {
+			store.communityMu.Lock()
+			delete(store.communityTried, chatJID)
+			store.communityMu.Unlock()
+			return
+		}
+		_, err = store.db.Exec(
+			"UPDATE chats SET is_community = ?, community_known = 1 WHERE jid = ?",
+			groupIsCommunity(info), chatJID,
+		)
+		if err != nil {
+			store.communityMu.Lock()
+			delete(store.communityTried, chatJID)
+			store.communityMu.Unlock()
+		}
+	}()
+}
+
+func groupIsCommunity(info *types.GroupInfo) bool {
+	return info != nil && (info.GroupParent.IsParent || !info.GroupLinkedParent.LinkedParentJID.IsEmpty())
 }
 
 // lastStatusAuthor names whoever posted the latest status update: "You" for your

@@ -50,6 +50,10 @@ type MessageStore struct {
 	settings chatSettingsSource // chats muted on your phone; may be nil
 	users    userInfoSource     // asked which direct chats are businesses; may be nil
 	business businessLookups    // the accounts already asked about
+	groups   groupInfoSource
+
+	communityMu    sync.Mutex
+	communityTried map[string]bool
 }
 
 // Initialize message store
@@ -96,7 +100,7 @@ func NewMessageStore() (*MessageStore, error) {
 		return nil, fmt.Errorf("failed to create tables: %v", err)
 	}
 
-	store := &MessageStore{db: db}
+	store := &MessageStore{db: db, communityTried: map[string]bool{}}
 	if err := store.migrate(); err != nil {
 		db.Close()
 		return nil, err
@@ -531,6 +535,11 @@ func handleMessage(client *whatsmeow.Client, messageStore *MessageStore, msg *ev
 	} else {
 		messageStore.SetMessageExtras(msg.Info.ID, chatJID, extractQuote(msg.Message), msg.Info.Sender.ToNonAD().String(), pushName)
 		messageStore.SetDirectPath(msg.Info.ID, chatJID, extractDirectPath(msg.Message))
+		if !msg.Info.IsFromMe && mentionsAnyJID(msg.Message, ownJIDs(client)) {
+			if err := messageStore.SetMentioned(chatJID, true); err != nil {
+				logger.Warnf("Failed to mark chat mention: %v", err)
+			}
+		}
 		if msg.Info.IsFromMe {
 			// Sending from another device means the chat has been read there
 			messageStore.SetUnread(chatJID, 0)
@@ -574,6 +583,9 @@ type ChatInfo struct {
 	JID             string `json:"jid"`
 	Name            string `json:"name"`
 	IsGroup         bool   `json:"is_group"`
+	IsCommunity     bool   `json:"is_community,omitempty"`
+	IsArchived      bool   `json:"is_archived,omitempty"`
+	IsMention       bool   `json:"is_mention,omitempty"`
 	LastMsg         string `json:"last_message"`
 	LastMessageTime int64  `json:"last_message_time"`
 	Unread          int    `json:"unread_count"`
@@ -893,6 +905,7 @@ func main() {
 	messageStore.names = newNameResolver(device)
 	// Mutes are read from whatsmeow's chat settings, kept in sync with your phone
 	messageStore.settings = device
+	messageStore.groups = groupSource(client)
 	// Business accounts: whatsmeow stores their names; ask about the rest once
 	messageStore.users = userSource(client)
 	nameRefresh := &debouncer{delay: 3 * time.Second, fn: func() { refreshNames(messageStore, logger) }}
@@ -1066,6 +1079,13 @@ func main() {
 	}
 }
 
+func ownJIDs(client *whatsmeow.Client) []types.JID {
+	if client == nil {
+		return nil
+	}
+	return (deviceContacts{device: func() *store.Device { return client.Store }}).OwnJIDs()
+}
+
 // Handle history sync events
 func handleHistorySync(client *whatsmeow.Client, messageStore *MessageStore, historySync *events.HistorySync, logger waLog.Logger) {
 	fmt.Printf("Received history sync event with %d conversations\n", len(historySync.Data.Conversations))
@@ -1122,9 +1142,20 @@ func handleHistorySync(client *whatsmeow.Client, messageStore *MessageStore, his
 
 			// Store messages - limited to last 2 hours
 			twoHoursAgo := time.Now().Add(-2 * time.Hour)
+			unreadRemaining := int(conversation.GetUnreadCount())
 			for _, msg := range messages {
 				if msg == nil || msg.Message == nil {
 					continue
+				}
+				fromMe := msg.Message.Key != nil && msg.Message.Key.GetFromMe()
+				if !fromMe && unreadRemaining > 0 && msg.Message.Message != nil &&
+					mentionsAnyJID(msg.Message.Message, ownJIDs(client)) {
+					if err := messageStore.SetMentioned(chatJID, true); err != nil {
+						logger.Warnf("Failed to mark synced chat mention: %v", err)
+					}
+				}
+				if !fromMe && unreadRemaining > 0 {
+					unreadRemaining--
 				}
 
 				// Extract text content
