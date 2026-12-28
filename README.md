@@ -2,13 +2,13 @@
 
 A high-fidelity, cross-platform Terminal User Interface (TUI) for WhatsApp, optimized for performance and keyboard-centric navigation with Vim bindings. 
 
-**v0.7.0 - Finder, live updates, replies, media & themes**
+**v0.7.1 - Mentions, archived chats and communities, on top of v0.7.0's finder, live updates, replies, media & themes**
 
 **Architecture**: Bridge Mode - Communicates with WhatsApp Bridge via REST API (127.0.0.1:8080, this machine only)
 
 ## ✨ Features
 
-### New in v0.7.0 (ported from [gtchakama/wa-tui](https://github.com/gtchakama/wa-tui))
+### New in v0.7 (many ported from [gtchakama/wa-tui](https://github.com/gtchakama/wa-tui))
 
 - **Fuzzy finder** (`Ctrl+K` or `/`): search every chat plus the messages of the open chat; all words must match, in any order
 - **Chat list views**: `1`/`2`/`3`/`4`/`5`/`6`/`7` all / direct / groups / updates / mentions / archived / communities, `u` unread only, `o` sort (recent → unread first → A–Z)
