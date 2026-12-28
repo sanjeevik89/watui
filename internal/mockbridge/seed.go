@@ -138,6 +138,7 @@ func seed(s *Server, now time.Time) {
 	)
 
 	add(dm(mei),
+		m{From: mei, MediaType: "image", Filename: "view-once.jpg", ViewOnce: true, Time: ago(5*day + 2*time.Hour)},
 		m{From: mei, Text: "Finished the book. That ending!!", Time: ago(5*day + time.Hour)},
 		m{FromMe: true, Text: "No spoilers, I'm two chapters behind 🙈", Time: ago(5 * day)},
 	)

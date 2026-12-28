@@ -1451,6 +1451,10 @@ func (m *Model) downloadCmd() tea.Cmd {
 		m.flash = "No media in this chat (→ then ↑↓ to pick a message)"
 		return nil
 	}
+	if target.ViewOnce {
+		m.flash = "View-once media opens only on your phone"
+		return nil
+	}
 	if path, done := m.mediaPaths[target.ID]; done {
 		m.lastDownload = path
 		m.flash = "Already saved " + path + " — Ctrl+O to open"

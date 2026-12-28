@@ -22,6 +22,7 @@ type Message struct {
 	SenderName  string // Author's name as resolved by the bridge ("" if unknown or own)
 	ChatMuted   bool   // The chat is muted on your phone (set for live updates)
 	MentionedMe bool   // This incoming message explicitly mentions the signed-in user
+	ViewOnce    bool   // Media that opens only on your phone
 	// Uploading is set on a file you are sending until the bridge has sent it;
 	// SendError says why sending it failed.
 	Uploading bool

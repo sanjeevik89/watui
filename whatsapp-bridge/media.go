@@ -84,6 +84,10 @@ func (d *mediaDownloader) Download(ctx context.Context, messageID, chatJID strin
 	if err != nil {
 		return nil, err
 	}
+	// Before the cache and before anything is asked of WhatsApp
+	if m.ViewOnce {
+		return nil, errViewOnce
+	}
 	waType, ok := waMediaTypes[m.Type]
 	if !ok {
 		return nil, fmt.Errorf("can't download %s media", m.Type)
@@ -160,6 +164,9 @@ func (d *mediaDownloader) handleDownload(w http.ResponseWriter, r *http.Request)
 		status := http.StatusInternalServerError
 		if errors.Is(err, errMessageNotFound) || errors.Is(err, errNotMedia) {
 			status = http.StatusNotFound
+		}
+		if errors.Is(err, errViewOnce) {
+			status = http.StatusForbidden
 		}
 		writeJSON(w, status, DownloadMediaResponse{Success: false, Message: "Failed to download media: " + err.Error()})
 		return
@@ -251,6 +258,7 @@ type storedMedia struct {
 	FileLength                          uint64
 	Sender, SenderJID                   string
 	IsFromMe                            bool
+	ViewOnce                            bool
 }
 
 func (store *MessageStore) loadMedia(id, chatJID string) (*storedMedia, error) {
@@ -260,10 +268,10 @@ func (store *MessageStore) loadMedia(id, chatJID string) (*storedMedia, error) {
 	var isFromMe sql.NullBool
 	err := store.db.QueryRow(
 		`SELECT media_type, filename, url, direct_path, media_key, file_sha256, file_enc_sha256,
-			file_length, sender, sender_jid, is_from_me
+			file_length, sender, sender_jid, is_from_me, view_once
 		FROM messages WHERE id = ? AND chat_jid = ?`, id, chatJID,
 	).Scan(&mediaType, &filename, &mediaURL, &directPath, &m.MediaKey, &m.FileSHA256, &m.FileEncSHA256,
-		&fileLength, &sender, &senderJID, &isFromMe)
+		&fileLength, &sender, &senderJID, &isFromMe, &m.ViewOnce)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, errMessageNotFound
 	} else if err != nil {

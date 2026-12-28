@@ -4,6 +4,13 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Changed - view-once media stays on your phone (#29)
+
+- View-once photos, videos and voice messages are tagged `[view once]`, and `d` won't
+  download them.
+- Bridge: messages carry `view_once`, and `/api/download` answers 403 for them. Messages
+  stored before this change aren't marked.
+
 ### Fixed - `/api/send` refuses status updates and channels (#30)
 
 - Bridge: `POST /api/send` answers 403 for status updates, channels and broadcast lists, with
