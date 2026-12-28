@@ -4,6 +4,29 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Added - send photos, videos and files (`a`) (#31)
+
+- `a` opens an Attach box for the open chat (or the chat selected in the list). Type, paste or
+  drop a file's path: the folder is listed below it, folders first, `Tab` completes and `Enter`
+  opens a folder or chooses the file. Quotes, backslash escapes and `file://` from a drop are
+  removed. The box starts in the folder you last sent from, saved as `attach_dir` in
+  `~/.watui/settings.json`.
+- After choosing, add a caption and press `Enter`. Files go as WhatsApp would send them from
+  their name: photos, `.mp4` videos, Ogg Opus voice notes (with length and waveform), audio files
+  and documents. `Tab` sends a photo, video or audio file as a document instead; videos over
+  64 MB start that way. Empty files and files over 2 GB are refused before anything is sent.
+- The message shows as `[uploading…]` until the bridge answers, then as sent with its ticks, or
+  as `[not sent]` with the reason. A picked message (`K`/`J`, or `→` then `↑`/`↓`) makes it a reply.
+- Status updates and channels refuse `a` with the same note as for text; the hints and `?` list
+  `a` wherever you can send.
+- Bridge: `POST /api/send-file` takes the file's bytes as the body (`application/octet-stream`,
+  with a `Content-Length`), so it works wherever the bridge runs. Photos get their size and a
+  thumbnail, videos stream through a temporary file in `store/uploads/`, and the sent message is
+  stored with its media keys, so it can be downloaded again. `/api/send`'s `media_path` now
+  shares this code, and no longer prints the upload's keys to the log.
+- A watbridge from before this release can't receive files; WaTUI says to update it.
+- The mock bridge accepts files too.
+
 ## [0.7.1] - 2026-12-28
 
 ### Added - Archived (`6`) and Communities (`7`) filters (#24)

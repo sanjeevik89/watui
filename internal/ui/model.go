@@ -211,6 +211,11 @@ type Model struct {
 	finder   finderState
 	picker   themePickerState
 	mentions mentionsState
+	attach   attachState // the Attach box (a)
+
+	// Files being sent: the message shown for each until the bridge answers
+	uploads   map[string]types.Message
+	attachDir string // the folder you last attached a file from
 
 	// Theme and persisted settings
 	themeID      string
@@ -265,9 +270,11 @@ func NewModelWithConfig(cfg *config.Config) (Model, error) {
 
 	// Theme: saved setting, then config, then the default palette
 	themeID := cfg.Theme
+	var saved config.Settings
 	if cfg.SettingsPath != "" {
-		if saved := config.LoadSettings(cfg.SettingsPath).Theme; saved != "" {
-			themeID = saved
+		saved = config.LoadSettings(cfg.SettingsPath)
+		if saved.Theme != "" {
+			themeID = saved.Theme
 		}
 	}
 	palette := PaletteByID(themeID)
@@ -298,6 +305,9 @@ func NewModelWithConfig(cfg *config.Config) (Model, error) {
 		mediaPaths:    make(map[string]string),
 		downloadDir:   cfg.DownloadDir,
 		finder:        finderState{input: fi},
+		attach:        newAttachState(),
+		uploads:       make(map[string]types.Message),
+		attachDir:     saved.AttachDir,
 		themeID:       palette.ID,
 		settingsPath:  cfg.SettingsPath,
 		bridgeURL:     cfg.BridgeURL,
@@ -736,8 +746,11 @@ func (m Model) update(msg tea.Msg) (Model, tea.Cmd) {
 		if msg.messages == nil {
 			msg.messages = []types.Message{}
 		}
-		m.messages[msg.jid] = msg.messages
+		m.messages[msg.jid] = m.withUploads(msg.jid, msg.messages)
 		return m, nil
+
+	case fileSentMsg:
+		return m.fileSent(msg)
 
 	case updatesMsg:
 		return m.handleUpdates(msg)
@@ -864,6 +877,8 @@ func splitUpdates(msgs []types.Message, activeChat string, now time.Time) (activ
 //	browsing  ↑/↓ j/k chats · space/b page · ctrl+d/u half page · g/G oldest/newest
 //	          K/J pick a message · tab/enter write · / search · t theme · ? help · q quit
 //	          → focus the messages: ↑/↓ j/k pick one · d download it · ← or esc back
+//	          a attach a file: type or paste its path, tab complete, enter choose,
+//	            then a caption, tab as a document, enter send
 //	writing   enter send · ↑/↓ pick the message to reply to · esc back
 
 // isOlderKey picks an older message to reply to: ↑ while typing (the message
@@ -917,6 +932,9 @@ func (m Model) handleKeyPress(msg tea.KeyMsg) (Model, tea.Cmd) {
 	}
 	if m.finder.open {
 		return m.handleFinderKey(msg)
+	}
+	if m.attach.open {
+		return m.handleAttachKey(msg)
 	}
 	switch {
 	case key == "ctrl+k":
@@ -1051,6 +1069,9 @@ func (m Model) handleNormalKey(key string) (Model, tea.Cmd) {
 
 	case "d":
 		return m, m.downloadCmd()
+
+	case "a":
+		return m.openAttach()
 
 	case "esc":
 		m.replyToID = ""
