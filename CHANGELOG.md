@@ -4,6 +4,8 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.7.1] - 2026-12-28
+
 ### Added - Archived (`6`) and Communities (`7`) filters (#24)
 
 - `6` lists the chats and groups you archived on your phone. As in WhatsApp, an archived chat is
@@ -147,6 +149,8 @@ All notable changes to this project will be documented in this file.
 - The bridge no longer sends read receipts for status updates or channel posts when you open them,
   so people aren't told you viewed their status.
 
+## [0.7.0] - 2026-12-24
+
 ### Changed - wa-tui look
 
 - The interface now follows [gtchakama/wa-tui](https://github.com/gtchakama/wa-tui): single-line bordered panes
@@ -251,8 +255,6 @@ All notable changes to this project will be documented in this file.
 - UI tests against the mock bridge (conversation flow, live updates, downloads, every screen at five sizes) and
   `TestRenderSnapshots` for visual review
 - Linux ARM builds and releases include `mock-bridge-linux-arm64` / `-armv7`
-
-## [0.7.0] - 2026-12-24
 
 ### Added - use cases ported from gtchakama/wa-tui
 
