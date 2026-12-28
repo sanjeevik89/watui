@@ -186,6 +186,7 @@ go run ./cmd/watui
 | `WATUI_NO_DESKTOP_NOTIFY` | Set to `1` to disable desktop notifications |
 | `WATUI_SOUND` | Path to an audio file to play instead of the default tone (macOS `afplay`, Linux `paplay`/`aplay`) |
 | `WATUI_BRIDGE_NO_READ_RECEIPTS` | Bridge only: set to `1` to clear unread counts without sending read receipts |
+| `WATUI_BRIDGE_MESSAGE_RETENTION` | Bridge only: maximum message age included in history sync and displayed (Go duration, default `48h`; e.g. `72h` or `30m`) |
 | `WATBRIDGE_ADDR` | Bridge only: address the bridge listens on, as host:port (default `127.0.0.1:8080`, this machine only). See [Who can reach the bridge](#who-can-reach-the-bridge) before changing it |
 
 Notifications fire only for incoming messages in chats you are not viewing, and only for
