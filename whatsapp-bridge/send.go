@@ -45,6 +45,14 @@ func newSendHandler(client *whatsmeow.Client, messageStore *MessageStore) http.H
 			return
 		}
 
+		// Refuse read-only / blocked recipients (e.g. status updates, channels, broadcast lists)
+		if reason := refusedRecipient(req.Recipient); reason != "" {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusForbidden)
+			json.NewEncoder(w).Encode(SendMessageResponse{Success: false, Message: reason})
+			return
+		}
+
 		fmt.Println("Received request to send message", req.Message, req.MediaPath)
 
 		// Send the message
