@@ -82,21 +82,62 @@ func TestListMessagesOldestFirstWithIDs(t *testing.T) {
 	s.StoreChat(chat, "A", now)
 	storeText(t, s, "m1", chat, "first", now.Add(-2*time.Minute), false)
 	storeText(t, s, "m2", chat, "second", now.Add(-time.Minute), true)
-	storeText(t, s, "old", chat, "too old", now.Add(-3*time.Hour), false)
+	storeText(t, s, "within-window", chat, "within two days", now.Add(-24*time.Hour), false)
+	storeText(t, s, "old", chat, "too old", now.Add(-3*24*time.Hour), false)
 	s.SetMessageExtras("m2", chat, quoteInfo{Text: "first"}, "me@s.whatsapp.net", "")
 
 	msgs, err := s.ListMessages(chat, 50)
 	if err != nil {
 		t.Fatalf("ListMessages: %v", err)
 	}
-	if len(msgs) != 2 {
-		t.Fatalf("want 2 messages inside the 2h window, got %d", len(msgs))
+	if len(msgs) != 3 {
+		t.Fatalf("want 3 messages inside the 2d window, got %d", len(msgs))
 	}
-	if msgs[0].ID != "m1" || msgs[1].ID != "m2" {
-		t.Fatalf("not oldest-first: %s, %s", msgs[0].ID, msgs[1].ID)
+	if msgs[0].ID != "within-window" || msgs[1].ID != "m1" || msgs[2].ID != "m2" {
+		t.Fatalf("not oldest-first: %s, %s, %s", msgs[0].ID, msgs[1].ID, msgs[2].ID)
 	}
-	if msgs[1].QuotedText != "first" || !msgs[1].IsFromMe {
-		t.Fatalf("extras missing: %+v", msgs[1])
+	if msgs[2].QuotedText != "first" || !msgs[2].IsFromMe {
+		t.Fatalf("extras missing: %+v", msgs[2])
+	}
+}
+
+func TestListMessagesUsesConfiguredRetentionWindow(t *testing.T) {
+	t.Setenv(messageRetentionEnv, "24h")
+	s := newTestStore(t)
+	now := time.Now()
+	chat := "a@s.whatsapp.net"
+	s.StoreChat(chat, "A", now)
+	storeText(t, s, "recent", chat, "recent", now.Add(-12*time.Hour), false)
+	storeText(t, s, "outside-window", chat, "outside", now.Add(-36*time.Hour), false)
+
+	msgs, err := s.ListMessages(chat, 50)
+	if err != nil {
+		t.Fatalf("ListMessages: %v", err)
+	}
+	if len(msgs) != 1 || msgs[0].ID != "recent" {
+		t.Fatalf("configured 24h window returned %+v, want only recent message", msgs)
+	}
+}
+
+func TestMessageRetentionWindowDefaultsTo48Hours(t *testing.T) {
+	t.Setenv(messageRetentionEnv, "")
+	window, err := configuredMessageRetentionWindow()
+	if err != nil {
+		t.Fatalf("configuredMessageRetentionWindow: %v", err)
+	}
+	if window != 48*time.Hour {
+		t.Fatalf("default retention window = %s, want 48h", window)
+	}
+}
+
+func TestInvalidMessageRetentionWindow(t *testing.T) {
+	for _, value := range []string{"not-a-duration", "0s", "-1h"} {
+		t.Run(value, func(t *testing.T) {
+			t.Setenv(messageRetentionEnv, value)
+			if _, err := configuredMessageRetentionWindow(); err == nil {
+				t.Fatalf("accepted invalid retention duration %q", value)
+			}
+		})
 	}
 }
 

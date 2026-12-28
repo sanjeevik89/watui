@@ -45,15 +45,41 @@ type Message struct {
 
 // Database handler for storing message history
 type MessageStore struct {
-	db       *sql.DB
-	names    *NameResolver      // resolves chat and sender names when they are read; may be nil
-	settings chatSettingsSource // chats muted on your phone; may be nil
-	users    userInfoSource     // asked which direct chats are businesses; may be nil
-	business businessLookups    // the accounts already asked about
+	db              *sql.DB
+	retentionWindow time.Duration
+	names           *NameResolver      // resolves chat and sender names when they are read; may be nil
+	settings        chatSettingsSource // chats muted on your phone; may be nil
+	users           userInfoSource     // asked which direct chats are businesses; may be nil
+	business        businessLookups    // the accounts already asked about
+}
+
+const (
+	defaultMessageRetentionWindow = 48 * time.Hour
+	messageRetentionEnv           = "WATUI_BRIDGE_MESSAGE_RETENTION"
+)
+
+func configuredMessageRetentionWindow() (time.Duration, error) {
+	value := strings.TrimSpace(os.Getenv(messageRetentionEnv))
+	if value == "" {
+		return defaultMessageRetentionWindow, nil
+	}
+	window, err := time.ParseDuration(value)
+	if err != nil {
+		return 0, fmt.Errorf("invalid %s value %q: %w", messageRetentionEnv, value, err)
+	}
+	if window <= 0 {
+		return 0, fmt.Errorf("%s must be a positive duration, got %q", messageRetentionEnv, value)
+	}
+	return window, nil
 }
 
 // Initialize message store
 func NewMessageStore() (*MessageStore, error) {
+	retentionWindow, err := configuredMessageRetentionWindow()
+	if err != nil {
+		return nil, err
+	}
+
 	// Create directory for database if it doesn't exist
 	if err := os.MkdirAll("store", 0755); err != nil {
 		return nil, fmt.Errorf("failed to create store directory: %v", err)
@@ -96,7 +122,7 @@ func NewMessageStore() (*MessageStore, error) {
 		return nil, fmt.Errorf("failed to create tables: %v", err)
 	}
 
-	store := &MessageStore{db: db}
+	store := &MessageStore{db: db, retentionWindow: retentionWindow}
 	if err := store.migrate(); err != nil {
 		db.Close()
 		return nil, err
@@ -140,12 +166,12 @@ func (store *MessageStore) StoreMessage(id, chatJID, sender, content string, tim
 	return err
 }
 
-// Get messages from a chat - limited to last 2 hours
+// Get messages from a chat - limited to the configured retention window
 func (store *MessageStore) GetMessages(chatJID string, limit int) ([]Message, error) {
-	twoHoursAgo := time.Now().Add(-2 * time.Hour)
+	windowStart := time.Now().Add(-store.retentionWindow)
 	rows, err := store.db.Query(
 		"SELECT sender, content, timestamp, is_from_me, media_type, filename FROM messages WHERE chat_jid = ? AND timestamp >= ? ORDER BY timestamp DESC LIMIT ?",
-		chatJID, twoHoursAgo, limit,
+		chatJID, windowStart, limit,
 	)
 	if err != nil {
 		return nil, err
@@ -1120,8 +1146,8 @@ func handleHistorySync(client *whatsmeow.Client, messageStore *MessageStore, his
 			// WhatsApp's own unread count for the conversation
 			messageStore.SetUnread(chatJID, int(conversation.GetUnreadCount()))
 
-			// Store messages - limited to last 2 hours
-			twoHoursAgo := time.Now().Add(-2 * time.Hour)
+			// Store messages - limited to the configured retention window
+			windowStart := time.Now().Add(-messageStore.retentionWindow)
 			for _, msg := range messages {
 				if msg == nil || msg.Message == nil {
 					continue
@@ -1186,9 +1212,9 @@ func handleHistorySync(client *whatsmeow.Client, messageStore *MessageStore, his
 					continue
 				}
 
-				// Skip messages older than 2 hours
-				if timestamp.Before(twoHoursAgo) {
-					logger.Infof("Skipping old message from %s (older than 2 hours)", timestamp.Format("2006-01-02 15:04:05"))
+				// Skip messages older than the retention window
+				if timestamp.Before(windowStart) {
+					logger.Infof("Skipping old message from %s (older than %s)", timestamp.Format("2006-01-02 15:04:05"), messageStore.retentionWindow)
 					continue
 				}
 
