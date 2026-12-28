@@ -82,21 +82,22 @@ func TestListMessagesOldestFirstWithIDs(t *testing.T) {
 	s.StoreChat(chat, "A", now)
 	storeText(t, s, "m1", chat, "first", now.Add(-2*time.Minute), false)
 	storeText(t, s, "m2", chat, "second", now.Add(-time.Minute), true)
-	storeText(t, s, "old", chat, "too old", now.Add(-3*time.Hour), false)
+	storeText(t, s, "within-window", chat, "within two days", now.Add(-24*time.Hour), false)
+	storeText(t, s, "old", chat, "too old", now.Add(-3*24*time.Hour), false)
 	s.SetMessageExtras("m2", chat, quoteInfo{Text: "first"}, "me@s.whatsapp.net", "")
 
 	msgs, err := s.ListMessages(chat, 50)
 	if err != nil {
 		t.Fatalf("ListMessages: %v", err)
 	}
-	if len(msgs) != 2 {
-		t.Fatalf("want 2 messages inside the 2h window, got %d", len(msgs))
+	if len(msgs) != 3 {
+		t.Fatalf("want 3 messages inside the 2d window, got %d", len(msgs))
 	}
-	if msgs[0].ID != "m1" || msgs[1].ID != "m2" {
-		t.Fatalf("not oldest-first: %s, %s", msgs[0].ID, msgs[1].ID)
+	if msgs[0].ID != "within-window" || msgs[1].ID != "m1" || msgs[2].ID != "m2" {
+		t.Fatalf("not oldest-first: %s, %s, %s", msgs[0].ID, msgs[1].ID, msgs[2].ID)
 	}
-	if msgs[1].QuotedText != "first" || !msgs[1].IsFromMe {
-		t.Fatalf("extras missing: %+v", msgs[1])
+	if msgs[2].QuotedText != "first" || !msgs[2].IsFromMe {
+		t.Fatalf("extras missing: %+v", msgs[2])
 	}
 }
 

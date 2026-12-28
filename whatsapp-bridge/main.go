@@ -140,12 +140,14 @@ func (store *MessageStore) StoreMessage(id, chatJID, sender, content string, tim
 	return err
 }
 
-// Get messages from a chat - limited to last 2 hours
+const messageRetentionWindow = 48 * time.Hour
+
+// Get messages from a chat - limited to the configured retention window
 func (store *MessageStore) GetMessages(chatJID string, limit int) ([]Message, error) {
-	twoHoursAgo := time.Now().Add(-2 * time.Hour)
+	windowStart := time.Now().Add(-messageRetentionWindow)
 	rows, err := store.db.Query(
 		"SELECT sender, content, timestamp, is_from_me, media_type, filename FROM messages WHERE chat_jid = ? AND timestamp >= ? ORDER BY timestamp DESC LIMIT ?",
-		chatJID, twoHoursAgo, limit,
+		chatJID, windowStart, limit,
 	)
 	if err != nil {
 		return nil, err
@@ -1120,8 +1122,8 @@ func handleHistorySync(client *whatsmeow.Client, messageStore *MessageStore, his
 			// WhatsApp's own unread count for the conversation
 			messageStore.SetUnread(chatJID, int(conversation.GetUnreadCount()))
 
-			// Store messages - limited to last 2 hours
-			twoHoursAgo := time.Now().Add(-2 * time.Hour)
+			// Store messages - limited to the configured retention window
+			windowStart := time.Now().Add(-messageRetentionWindow)
 			for _, msg := range messages {
 				if msg == nil || msg.Message == nil {
 					continue
@@ -1186,9 +1188,9 @@ func handleHistorySync(client *whatsmeow.Client, messageStore *MessageStore, his
 					continue
 				}
 
-				// Skip messages older than 2 hours
-				if timestamp.Before(twoHoursAgo) {
-					logger.Infof("Skipping old message from %s (older than 2 hours)", timestamp.Format("2006-01-02 15:04:05"))
+				// Skip messages older than the retention window
+				if timestamp.Before(windowStart) {
+					logger.Infof("Skipping old message from %s (older than 2 days)", timestamp.Format("2006-01-02 15:04:05"))
 					continue
 				}
 

@@ -154,17 +154,17 @@ func (store *MessageStore) lastStatusAuthor(ctx context.Context) string {
 	return store.names.SenderName(ctx, senderJID, sender, pushName)
 }
 
-// ListMessages returns up to limit messages from the last two hours, oldest first,
+// ListMessages returns up to limit messages from the last two days, oldest first,
 // including IDs and media metadata so clients can quote and download them.
 func (store *MessageStore) ListMessages(chatJID string, limit int) ([]MessageInfo, error) {
-	twoHoursAgo := time.Now().Add(-2 * time.Hour)
+	windowStart := time.Now().Add(-messageRetentionWindow)
 	rows, err := store.db.Query(`
 		SELECT COALESCE(m.id, ''), COALESCE(m.sender, ''), COALESCE(m.content, ''), m.timestamp, m.is_from_me,
 			COALESCE(m.media_type, ''), COALESCE(m.filename, ''), COALESCE(m.quoted_text, ''),
 			COALESCE(m.sender_jid, ''), COALESCE(m.sender_name, ''), `+quoteColumns+`
 		FROM messages m `+quoteJoin+`
 		WHERE m.chat_jid = ? AND m.timestamp >= ?
-		ORDER BY m.timestamp DESC LIMIT ?`, chatJID, twoHoursAgo, limit)
+		ORDER BY m.timestamp DESC LIMIT ?`, chatJID, windowStart, limit)
 	if err != nil {
 		return nil, err
 	}
