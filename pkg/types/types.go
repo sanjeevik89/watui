@@ -23,6 +23,10 @@ type Message struct {
 	ChatMuted   bool   // The chat is muted on your phone (set for live updates)
 	MentionedMe bool   // This incoming message explicitly mentions the signed-in user
 	ViewOnce    bool   // Media that opens only on your phone
+
+	// How often it was forwarded (0: not forwarded), and from which channel
+	ForwardingScore int
+	ForwardedFrom   string
 	// Uploading is set on a file you are sending until the bridge has sent it;
 	// SendError says why sending it failed.
 	Uploading bool

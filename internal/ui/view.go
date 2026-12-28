@@ -530,6 +530,22 @@ func (m Model) replyTarget() (types.Message, bool) {
 
 // ---- transcript ----
 
+// manyForwards is the score from which WhatsApp says "Forwarded many times".
+const manyForwards = 5
+
+// forwardTag labels a forwarded message, or is "" for any other.
+func forwardTag(msg types.Message) string {
+	switch {
+	case msg.ForwardedFrom != "":
+		return "[forwarded from " + snippet(msg.ForwardedFrom, 32) + "]"
+	case msg.ForwardingScore >= manyForwards:
+		return "[forwarded many times]"
+	case msg.ForwardingScore > 0:
+		return "[forwarded]"
+	}
+	return ""
+}
+
 // bodySegs is a message's text the way wa-tui's augmentDisplayPlain builds it:
 // [kind] for media, the text, "(re: …)" for a quoted reply and a media hint.
 func (m Model) bodySegs(msg types.Message) []seg {
@@ -557,7 +573,11 @@ func (m Model) bodySegs(msg types.Message) []seg {
 	if len(parts) == 0 {
 		parts = append(parts, "—")
 	}
-	out := []seg{{strings.Join(parts, " "), st.text}}
+	var out []seg
+	if tag := forwardTag(msg); tag != "" {
+		out = append(out, seg{tag + " ", st.dim})
+	}
+	out = append(out, seg{strings.Join(parts, " "), st.text})
 	if q := snippet(msg.QuotedText, 48); q != "" {
 		if who := quoteAuthor(msg); who != "" {
 			q = who + ": " + q
