@@ -575,6 +575,44 @@ func TestMentionsFilterSaysWhenNothingIsForYou(t *testing.T) {
 	assert.Contains(t, ansi.Strip(m.View()), "No mentions or replies yet.")
 }
 
+// 6 lists the chats archived on your phone, and only it does; 7 lists the
+// community groups, which leave 3 (groups) for it.
+func TestArchivedAndCommunitiesHaveKeysSixAndSeven(t *testing.T) {
+	h := newHarness(t, 120, 34)
+	for _, k := range []string{"1", "2", "3", "4", "5", "7"} {
+		h.keys(k)
+		assert.NotContains(t, chatNames(h.m.visibleChats()), "Old Project", "filter %s leaves out archived chats", k)
+	}
+	h.keys("1")
+	assert.Contains(t, chatNames(h.m.visibleChats()), "Riverside Residents")
+	h.keys("3")
+	assert.NotContains(t, chatNames(h.m.visibleChats()), "Riverside Residents", "community groups have their own filter")
+	assert.Contains(t, chatNames(h.m.visibleChats()), "Family")
+
+	h.keys("6")
+	require.Equal(t, FilterArchived, h.m.listOpts.Filter)
+	assert.Equal(t, []string{"Old Project"}, chatNames(h.m.visibleChats()))
+	assert.Contains(t, h.screen(), "filter: archived")
+
+	h.keys("7")
+	require.Equal(t, FilterCommunities, h.m.listOpts.Filter)
+	assert.Equal(t, []string{"Riverside Residents"}, chatNames(h.m.visibleChats()))
+	screen := h.screen()
+	assert.Contains(t, screen, "filter: communities")
+	assert.Contains(t, screen, "community group")
+}
+
+// Searching for an archived chat switches to Archived, the only filter that lists it.
+func TestSearchingForAnArchivedChatSwitchesToArchived(t *testing.T) {
+	h := newHarness(t, 120, 34)
+	h.keys("ctrl+k")
+	h.typeText("old project")
+	h.keys("enter")
+	assert.Equal(t, FilterArchived, h.m.listOpts.Filter)
+	assert.Equal(t, "Old Project", displayName(h.m.contacts[h.m.activeChat]))
+	assert.Equal(t, h.m.activeChat, h.m.selectedJID())
+}
+
 func TestFilterFiveSwitchesBetweenMentionsAndOtherChatFilters(t *testing.T) {
 	h := newHarness(t, 120, 34)
 	h.keys("5")

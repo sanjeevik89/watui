@@ -4,6 +4,20 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Added - Archived (`6`) and Communities (`7`) filters (#24)
+
+- `6` lists the chats and groups you archived on your phone. As in WhatsApp, an archived chat is
+  listed there only, not under `1`-`5`, until you unarchive it on your phone; searching for one
+  switches to `6`.
+- `7` lists communities and the groups in them (announcements and linked groups); they leave
+  `3`, which keeps the other groups. Their side pane says "community group". `1`-`5` keep their
+  keys.
+- Bridge: `/api/chats` adds `is_archived` (from the archive setting your phone syncs) and
+  `is_community`. Which groups are in a community is asked once for all your groups, in the
+  background, when there are groups not yet classified, and at most once a minute; a group you
+  left is an ordinary group.
+- The mock bridge has a community group, Riverside Residents, and an archived one, Old Project.
+
 ### Added - a Mentions filter on `5` (#22)
 
 - `5` lists the groups and communities with messages for you, like the @ WhatsApp shows on a

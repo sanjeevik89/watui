@@ -191,7 +191,7 @@ type Model struct {
 	now   time.Time
 	nowFn func() time.Time
 
-	// Chat list view: filters (1-5), unread-only (u), sort (o)
+	// Chat list view: filters (1-7), unread-only (u), sort (o)
 	listOpts ChatListOptions
 
 	// Conversation state
@@ -1017,7 +1017,7 @@ func (m Model) handleNormalKey(key string) (Model, tea.Cmd) {
 			return m, m.selectContact()
 		}
 
-	case "1", "2", "3", "4", "5":
+	case "1", "2", "3", "4", "5", "6", "7":
 		m.listOpts.Filter = filterKeys[key]
 		m.reselect(m.activeChat)
 		if key == "5" {
@@ -1637,7 +1637,11 @@ func (m *Model) selectChatForJID(jid string) {
 		if !ok {
 			c = types.Contact{JID: jid}
 		}
-		if inUpdatesList(c) {
+		// All leaves out updates, and every filter but Archived leaves out archived chats
+		switch {
+		case c.IsArchived:
+			m.listOpts.Filter = FilterArchived
+		case inUpdatesList(c):
 			m.listOpts.Filter = FilterUpdates
 		}
 		m.listOpts.UnreadOnly = false

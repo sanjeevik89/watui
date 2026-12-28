@@ -7,15 +7,18 @@ import (
 	"github.com/sanjeevik89/watui/pkg/types"
 )
 
-// ChatFilter limits the chat list to a kind of chat (keys 1-5).
+// ChatFilter limits the chat list to a kind of chat (keys 1-7). Like WhatsApp,
+// only Archived lists the chats you archived on your phone.
 type ChatFilter int
 
 const (
-	FilterAll      ChatFilter = iota // every chat except updates
-	FilterDirect                     // direct chats with people
-	FilterGroups                     // groups
-	FilterUpdates                    // status updates, channels and business accounts
-	FilterMentions                   // groups with messages that mention you
+	FilterAll         ChatFilter = iota // every chat except updates
+	FilterDirect                        // direct chats with people
+	FilterGroups                        // groups outside communities
+	FilterUpdates                       // status updates, channels and business accounts
+	FilterMentions                      // groups with messages that mention or reply to you
+	FilterArchived                      // chats archived on your phone
+	FilterCommunities                   // communities and the groups in them
 )
 
 func (f ChatFilter) String() string {
@@ -28,6 +31,10 @@ func (f ChatFilter) String() string {
 		return "Updates"
 	case FilterMentions:
 		return "Mentions"
+	case FilterArchived:
+		return "Archived"
+	case FilterCommunities:
+		return "Communities"
 	default:
 		return "All"
 	}
@@ -36,6 +43,7 @@ func (f ChatFilter) String() string {
 // filterKeys maps the number keys to the chat filters.
 var filterKeys = map[string]ChatFilter{
 	"1": FilterAll, "2": FilterDirect, "3": FilterGroups, "4": FilterUpdates, "5": FilterMentions,
+	"6": FilterArchived, "7": FilterCommunities,
 }
 
 // statusChatJID is the chat WhatsApp delivers status updates in. Each message
@@ -113,6 +121,8 @@ func kindLabel(c types.Contact) string {
 		return "status updates"
 	case isChannelChat(c.JID):
 		return "channel"
+	case c.IsGroup && c.IsCommunity:
+		return "community group"
 	case c.IsGroup:
 		return "group"
 	case isBusinessChat(c):
@@ -158,6 +168,9 @@ func FilterSortChats(contacts []types.Contact, opts ChatListOptions) []types.Con
 	out := make([]types.Contact, 0, len(contacts))
 	for _, c := range contacts {
 		updates := inUpdatesList(c)
+		if c.IsArchived != (opts.Filter == FilterArchived) {
+			continue // archived chats are listed under Archived only, and all of them there
+		}
 		switch opts.Filter {
 		case FilterAll:
 			if updates {
@@ -168,7 +181,7 @@ func FilterSortChats(contacts []types.Contact, opts ChatListOptions) []types.Con
 				continue
 			}
 		case FilterGroups:
-			if !c.IsGroup || updates {
+			if !c.IsGroup || c.IsCommunity || updates {
 				continue
 			}
 		case FilterUpdates:
@@ -177,6 +190,10 @@ func FilterSortChats(contacts []types.Contact, opts ChatListOptions) []types.Con
 			}
 		case FilterMentions:
 			if !c.IsGroup || updates {
+				continue
+			}
+		case FilterCommunities:
+			if !c.IsCommunity || updates {
 				continue
 			}
 		}

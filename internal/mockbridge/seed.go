@@ -25,6 +25,8 @@ const (
 	groupHikers   = "120363000000000003@g.us"
 	groupBooks    = "120363000000000004@g.us"
 	groupFlat     = "120363000000000005@g.us"
+	groupRiver    = "120363000000000006@g.us" // a group in a community
+	groupOld      = "120363000000000007@g.us" // archived on "your phone"
 
 	statusBroadcast = "status@broadcast" // where WhatsApp delivers status updates
 	channelTipsID   = "120363000000000099"
@@ -69,6 +71,9 @@ func seed(s *Server, now time.Time) {
 		{JID: groupBooks, Name: "Book Club", IsGroup: true, Members: []string{mei, lucia, priya},
 			MutedUntil: now.Add(8 * time.Hour).Unix()},
 		{JID: groupFlat, Name: "Flat 4B", IsGroup: true, Members: []string{jonas, ravi}},
+		// A community's group (key 7), and a group archived on "your phone" (key 6)
+		{JID: groupRiver, Name: "Riverside Residents", IsGroup: true, IsCommunity: true, Members: []string{elena, sam}},
+		{JID: groupOld, Name: "Old Project", IsGroup: true, IsArchived: true, Members: []string{marcus, aisha}},
 		{JID: statusBroadcast, Name: "Status"},
 		{JID: channelTips, Name: "Terminal Tips"},
 		// WhatsApp Business accounts: listed under Updates, still conversations
@@ -190,6 +195,16 @@ func seed(s *Server, now time.Time) {
 	add(groupFlat,
 		m{From: jonas, Text: "Boiler service is booked for the 12th, someone needs to be home 9-12", Time: ago(8 * day)},
 		m{From: ravi, Text: "I'm WFH that day, I'll be around", Time: ago(8*day - time.Hour)},
+	)
+
+	add(groupRiver,
+		m{From: elena, Text: "The street party is on for Saturday from noon", Time: ago(2*day + 3*time.Hour)},
+		m{From: sam, Text: "I can bring the folding tables", Time: ago(2*day + 2*time.Hour)},
+	)
+
+	add(groupOld,
+		m{From: marcus, Text: "Final report is in the shared drive", Time: ago(9 * day)},
+		m{From: aisha, Text: "Thanks all, closing this group out", Time: ago(9*day - time.Hour)},
 	)
 
 	// Status updates: each message is a different person's status

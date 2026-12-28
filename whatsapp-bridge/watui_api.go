@@ -25,6 +25,8 @@ import (
 func (store *MessageStore) migrate() error {
 	alters := []string{
 		"ALTER TABLE chats ADD COLUMN unread_count INTEGER NOT NULL DEFAULT 0",
+		"ALTER TABLE chats ADD COLUMN is_community INTEGER NOT NULL DEFAULT 0",
+		"ALTER TABLE chats ADD COLUMN community_known INTEGER NOT NULL DEFAULT 0",
 		"ALTER TABLE messages ADD COLUMN quoted_text TEXT",
 		"ALTER TABLE messages ADD COLUMN sender_jid TEXT",
 		"ALTER TABLE messages ADD COLUMN sender_name TEXT",
@@ -88,6 +90,7 @@ func (store *MessageStore) ListChats(limit int) ([]ChatInfo, error) {
 	}
 	rows, err := store.db.Query(`
 		SELECT c.jid, COALESCE(c.name, ''), c.last_message_time, COALESCE(c.unread_count, 0),
+			COALESCE(c.is_community, 0), COALESCE(c.community_known, 0),
 			COALESCE((
 				SELECT CASE WHEN COALESCE(m.content, '') <> '' THEN m.content ELSE '[' || m.media_type || ']' END
 				FROM messages m WHERE m.chat_jid = c.jid
@@ -108,16 +111,23 @@ func (store *MessageStore) ListChats(limit int) ([]ChatInfo, error) {
 	ctx := context.Background()
 	mutes := newMuteCache(store)
 	chats := []ChatInfo{}
-	var askAbout []types.JID // direct chats not known to be businesses
+	var askAbout []types.JID  // direct chats not known to be businesses
+	var unclassified []string // groups not known to be in a community or not
 	for rows.Next() {
 		var c ChatInfo
 		var last sql.NullTime
 		var mentioned string
-		if err := rows.Scan(&c.JID, &c.Name, &last, &c.Unread, &c.LastMsg, &mentioned); err != nil {
+		var communityKnown bool
+		if err := rows.Scan(&c.JID, &c.Name, &last, &c.Unread, &c.IsCommunity, &communityKnown,
+			&c.LastMsg, &mentioned); err != nil {
 			return nil, err
 		}
 		c.LastMsg = store.nameMentions(ctx, c.LastMsg, mentioned)
 		c.Name = store.names.ChatName(ctx, c.JID, c.Name)
+		c.IsArchived = store.isArchived(ctx, c.JID)
+		if strings.HasSuffix(c.JID, "@g.us") && !communityKnown {
+			unclassified = append(unclassified, c.JID)
+		}
 		if jid, err := types.ParseJID(c.JID); err == nil && jid.Server != types.GroupServer {
 			c.Phone = store.names.Phone(ctx, jid)
 			if store.names.IsBusiness(ctx, jid) {
@@ -141,6 +151,7 @@ func (store *MessageStore) ListChats(limit int) ([]ChatInfo, error) {
 	}
 	rows.Close()
 	store.askAboutBusinesses(askAbout)
+	store.askAboutCommunities(unclassified)
 
 	// Every status update is someone else's: say whose the latest one is
 	for i := range chats {

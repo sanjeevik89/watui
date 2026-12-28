@@ -46,6 +46,41 @@ func TestFilterSortChats_Filters(t *testing.T) {
 	assert.Equal(t, []string{"a@s.whatsapp.net"}, jids(unreadDirect))
 }
 
+// Keys 1-5 keep their places; 6 lists archived chats and 7 communities. Like
+// WhatsApp, an archived chat is listed under Archived only.
+func TestFilterSortChats_AllSevenViews(t *testing.T) {
+	contacts := []types.Contact{
+		{JID: "dm@s.whatsapp.net", Name: "DM"},
+		{JID: "group@g.us", Name: "Group", IsGroup: true},
+		{JID: "community@g.us", Name: "Community", IsGroup: true, IsCommunity: true},
+		{JID: statusChatJID, Name: "Updates"},
+		{JID: "archived@g.us", Name: "Archived group", IsGroup: true, IsArchived: true},
+		{JID: "archived-dm@s.whatsapp.net", Name: "Archived DM", IsArchived: true},
+		{JID: "archived-community@g.us", Name: "Archived community", IsGroup: true, IsCommunity: true, IsArchived: true},
+	}
+	want := map[ChatFilter][]string{
+		FilterAll:         {"DM", "Group", "Community"},
+		FilterDirect:      {"DM"},
+		FilterGroups:      {"Group"},
+		FilterUpdates:     {"Updates"},
+		FilterMentions:    {"Group", "Community"}, // before the groups' mentions are applied
+		FilterArchived:    {"Archived group", "Archived DM", "Archived community"},
+		FilterCommunities: {"Community"},
+	}
+	for filter, names := range want {
+		assert.Equal(t, names, chatNames(FilterSortChats(contacts, ChatListOptions{Filter: filter})), filter.String())
+	}
+	for key, filter := range map[string]ChatFilter{
+		"1": FilterAll, "2": FilterDirect, "3": FilterGroups, "4": FilterUpdates,
+		"5": FilterMentions, "6": FilterArchived, "7": FilterCommunities,
+	} {
+		assert.Equal(t, filter, filterKeys[key], "key %s", key)
+	}
+	assert.Equal(t, "Archived", FilterArchived.String())
+	assert.Equal(t, "Communities", FilterCommunities.String())
+	assert.Equal(t, "community group", kindLabel(contacts[2]))
+}
+
 func TestFilterSortChats_UnreadFirstAndAlpha(t *testing.T) {
 	unreadFirst := FilterSortChats(sampleChats(), ChatListOptions{Sort: SortUnread})
 	assert.Equal(t, []string{"g@g.us", "a@s.whatsapp.net", "c@s.whatsapp.net", "b@s.whatsapp.net"}, jids(unreadFirst))

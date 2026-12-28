@@ -246,12 +246,14 @@ type ChatsResponse struct {
 
 // ChatInfo represents a single chat
 type ChatInfo struct {
-	JID      string `json:"jid"`
-	Name     string `json:"name"`
-	IsGroup  bool   `json:"is_group"`
-	LastMsg  string `json:"last_message"`
-	Unread   int    `json:"unread_count"`
-	Presence bool   `json:"presence"`
+	JID         string `json:"jid"`
+	Name        string `json:"name"`
+	IsGroup     bool   `json:"is_group"`
+	IsCommunity bool   `json:"is_community,omitempty"`
+	IsArchived  bool   `json:"is_archived,omitempty"`
+	LastMsg     string `json:"last_message"`
+	Unread      int    `json:"unread_count"`
+	Presence    bool   `json:"presence"`
 	// LastMessageTime is a Unix timestamp (seconds)
 	LastMessageTime int64 `json:"last_message_time"`
 	// Phone is the +E.164 number of a direct chat, when the bridge knows it (optional)
@@ -346,6 +348,8 @@ func (bc *BridgeClient) GetContactsFromDatabase() ([]types.Contact, error) {
 			JID:             chat.JID,
 			Name:            chat.Name,
 			IsGroup:         chat.IsGroup,
+			IsCommunity:     chat.IsCommunity,
+			IsArchived:      chat.IsArchived,
 			Presence:        chat.Presence,
 			Icon:            icon,
 			LastMsg:         chat.LastMsg,

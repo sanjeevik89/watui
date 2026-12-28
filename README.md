@@ -11,7 +11,8 @@ A high-fidelity, cross-platform Terminal User Interface (TUI) for WhatsApp, opti
 ### New in v0.7.0 (ported from [gtchakama/wa-tui](https://github.com/gtchakama/wa-tui))
 
 - **Fuzzy finder** (`Ctrl+K` or `/`): search every chat plus the messages of the open chat; all words must match, in any order
-- **Chat list views**: `1`/`2`/`3`/`4`/`5` all / direct / groups / updates / mentions, `u` unread only, `o` sort (recent → unread first → A–Z)
+- **Chat list views**: `1`/`2`/`3`/`4`/`5`/`6`/`7` all / direct / groups / updates / mentions / archived / communities, `u` unread only, `o` sort (recent → unread first → A–Z)
+- **Archived** (`6`) and **Communities** (`7`): chats you archived on your phone are listed under `6` only, as in WhatsApp; communities and the groups in them have `7` to themselves, out of `3`
 - **Mentions filter** (`5`): show groups and communities with messages for you, like the @ on WhatsApp: ones that @mention you or everyone (`@all`), and replies to your messages (shown with `↪`). Each chat's preview is the latest of them; mentions read as names (`@Priya Raman`, `@You`) instead of numbers
 - **Live updates**: new messages appear without restarting; unread badges and a total in the status bar
 - **Notifications**: a sound and a desktop notification for new messages in chats you are not viewing (macOS, Linux, Windows); chats muted on your phone stay quiet and are marked `[muted]`
@@ -136,6 +137,14 @@ on your phone. The bridge knows a business from the verified name WhatsApp sends
 messages; for a direct chat it has no such name for yet, it asks WhatsApp once, in the
 background. `/api/chats` adds `is_business` (always sent); with an older bridge, chats are
 listed as before.
+
+**Archived chats and communities.** Archiving a chat on your phone is synced to linked devices,
+and `/api/chats` sends `is_archived` for it; WaTUI lists those chats under `6` only, until you
+unarchive them on your phone. `is_community` marks a community and the groups in it (its
+announcements and linked groups), listed under `7`. The bridge learns which groups those are
+with one request for all the groups you are in, made in the background when the chat list has
+groups it hasn't classified, and at most once a minute. Both fields are optional: with an older
+bridge, nothing is archived and every group is under `3`.
 
 ## 🚀 Quick Start
 

@@ -51,6 +51,8 @@ type MessageStore struct {
 	settings        chatSettingsSource // chats muted on your phone; may be nil
 	users           userInfoSource     // asked which direct chats are businesses; may be nil
 	business        businessLookups    // the accounts already asked about
+	joined          joinedGroupsSource // asked which groups are in a community; may be nil
+	communities     communityLookups   // when it was last asked
 }
 
 const (
@@ -619,6 +621,10 @@ type ChatInfo struct {
 	// IsBusiness is true for a direct chat with a WhatsApp Business account.
 	// Always sent, like Muted.
 	IsBusiness bool `json:"is_business"`
+	// IsArchived is true while the chat is archived on your phone. IsCommunity is
+	// true for a community, or a group in one, once the bridge has asked.
+	IsArchived  bool `json:"is_archived,omitempty"`
+	IsCommunity bool `json:"is_community,omitempty"`
 }
 
 // ChatsListResponse represents the response for the chats list API
@@ -934,6 +940,8 @@ func main() {
 	messageStore.settings = device
 	// Business accounts: whatsmeow stores their names; ask about the rest once
 	messageStore.users = userSource(client)
+	// Community groups: asked about once for all your groups
+	messageStore.joined = joinedGroups(client)
 	nameRefresh := &debouncer{delay: 3 * time.Second, fn: func() { refreshNames(messageStore, logger) }}
 	var contactResync sync.Once
 

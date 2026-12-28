@@ -799,7 +799,7 @@ func (m Model) keyHints() []keyHint {
 			{"→", "Messages"}, {"K/J", "Quote"}, {"d", "Download"}, {"/", "Search"}, {"5", "Mentions"}, {"t", "Colours"}, {"q", "Quit"}}
 	}
 	return []keyHint{{"↑↓", "Move"}, {"Enter", "Open"}, {"/", "Search"}, {"t", "Theme"}, {"?", "Help"},
-		{"1-5", "views"}, {"u", "Unread"}}
+		{"1-7", "views"}, {"u", "Unread"}}
 }
 
 func (m Model) renderFooter(d layoutDims) string {
@@ -1044,7 +1044,7 @@ func (m Model) renderMeta(d layoutDims) string {
 		[]seg{title("last activity"), plain(stamp(c.LastMessageTime))},
 		[]seg{title("actions"), plain("Enter open chat"), plain("↑↓ / j k move"), plain("/ search · t colours"),
 			plain("r reload list"), plain("n/p page")},
-		[]seg{{"filters: 1 all · 2 direct · 3 groups · 4 updates · 5 mentions · u unread", st.accent}},
+		[]seg{{"filters: 1 all · 2 direct · 3 groups · 4 updates · 5 mentions · 6 archived · 7 communities · u unread", st.accent}},
 	)
 	return box(paneLabel("meta"), false, d.sideW, d.middleH, infoLines(inner, rows...))
 }
@@ -1220,7 +1220,7 @@ var helpSections = []struct {
 	keys  []keyHint
 }{
 	{"Chats", []keyHint{{"↑ ↓  k j", "previous / next chat"}, {"n / p", "next / previous page"},
-		{"1-5", "filters incl. mentions"}, {"u", "unread only"}, {"o", "sort order"}, {"r", "reload"}}},
+		{"1-5", "filters incl. mentions"}, {"6 / 7", "archived / communities"}, {"u", "unread only"}, {"o", "sort order"}, {"r", "reload"}}},
 	{"Conversation", []keyHint{{"tab  enter", "write a message"}, {"→ then ↑ ↓", "pick a message (← back)"},
 		{"space / b", "page down / up"},
 		{"ctrl+d / u", "half page down / up"}, {"g / G", "oldest / newest"},
