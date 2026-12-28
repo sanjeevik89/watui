@@ -4,6 +4,11 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Fixed - `/api/send` refuses status updates and channels (#30)
+
+- Bridge: `POST /api/send` answers 403 for status updates, channels and broadcast lists, with
+  or without `media_path`, as `/api/send-file` does. The mock bridge does the same.
+
 ### Added - send photos, videos and files (`a`) (#31)
 
 - `a` opens an Attach box for the open chat (or the chat selected in the list). Type, paste or
