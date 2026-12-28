@@ -11,7 +11,9 @@ A high-fidelity, cross-platform Terminal User Interface (TUI) for WhatsApp, opti
 ### New in v0.7.0 (ported from [gtchakama/wa-tui](https://github.com/gtchakama/wa-tui))
 
 - **Fuzzy finder** (`Ctrl+K` or `/`): search every chat plus the messages of the open chat; all words must match, in any order
-- **Chat list views**: `1`/`2`/`3` all / direct / groups, `u` unread only, `o` sort (recent → unread first → A–Z)
+- **Chat list views**: `1`/`2`/`3`/`4`/`5`/`6`/`7` all / direct / groups / updates / mentions / archived / communities, `u` unread only, `o` sort (recent → unread first → A–Z)
+- **Archived** (`6`) and **Communities** (`7`): chats you archived on your phone are listed under `6` only, as in WhatsApp; communities and the groups in them have `7` to themselves, out of `3`
+- **Mentions filter** (`5`): show groups and communities with messages for you, like the @ on WhatsApp: ones that @mention you or everyone (`@all`), and replies to your messages (shown with `↪`). Each chat's preview is the latest of them; mentions read as names (`@Priya Raman`, `@You`) instead of numbers
 - **Live updates**: new messages appear without restarting; unread badges and a total in the status bar
 - **Notifications**: a sound and a desktop notification for new messages in chats you are not viewing (macOS, Linux, Windows); chats muted on your phone stay quiet and are marked `[muted]`
 - **Quoted replies**: `↑`/`↓` while typing (or `K`/`J` while browsing) pick a message, then send to reply to it
@@ -100,14 +102,19 @@ WaTUI now uses a **separation of concerns** architecture:
 | `/api/chats` | GET | List all contacts/chats |
 | `/api/messages` | GET | Get message history for a chat |
 | `/api/auth` | GET | Check authentication status |
+| `/api/mentions` | GET | List incoming group messages that mention or reply to you |
 | `/api/send` | POST | Send message (optional `reply_to_id` quotes a message) |
 | `/api/download` | POST | Download media |
 | `/api/updates` | GET | Messages stored after `?after=<cursor>` (live updates) |
 | `/api/read` | POST | Clear a chat's unread count and send read receipts |
 
 `/api/chats` returns chats newest first with `last_message`, `last_message_time` and
-`unread_count`; `/api/messages` returns message `id`, `media_type`, `filename` and
-`quoted_text`, oldest first. A reply also says who wrote the message it quotes: `quoted_from_me`,
+`unread_count`; `/api/messages` returns message `id`, `media_type`, `filename`, `quoted_text` and
+`mentioned_me`, oldest first. It accepts `message_id` to load context around an older message.
+`/api/mentions` returns, newest first and inside the retention window, incoming group messages
+that @mention you or everyone (`mentioned_me`) or reply to one of your messages (`quoted_from_me`).
+Mentions in message text are written as names (`@Priya Raman`, `@You`), not the numbers WhatsApp
+sends. A reply also says who wrote the message it quotes: `quoted_from_me`,
 or `quoted_sender_jid` and `quoted_sender_name` (named like senders, below). Rebuild the bridge
 after upgrading WaTUI — the TUI needs these fields and endpoints. The bridge migrates its
 existing `store/messages.db` automatically.
@@ -130,6 +137,14 @@ on your phone. The bridge knows a business from the verified name WhatsApp sends
 messages; for a direct chat it has no such name for yet, it asks WhatsApp once, in the
 background. `/api/chats` adds `is_business` (always sent); with an older bridge, chats are
 listed as before.
+
+**Archived chats and communities.** Archiving a chat on your phone is synced to linked devices,
+and `/api/chats` sends `is_archived` for it; WaTUI lists those chats under `6` only, until you
+unarchive them on your phone. `is_community` marks a community and the groups in it (its
+announcements and linked groups), listed under `7`. The bridge learns which groups those are
+with one request for all the groups you are in, made in the background when the chat list has
+groups it hasn't classified, and at most once a minute. Both fields are optional: with an older
+bridge, nothing is archived and every group is under `3`.
 
 ## 🚀 Quick Start
 
@@ -182,6 +197,7 @@ go run ./cmd/watui
 | `WATUI_NO_DESKTOP_NOTIFY` | Set to `1` to disable desktop notifications |
 | `WATUI_SOUND` | Path to an audio file to play instead of the default tone (macOS `afplay`, Linux `paplay`/`aplay`) |
 | `WATUI_BRIDGE_NO_READ_RECEIPTS` | Bridge only: set to `1` to clear unread counts without sending read receipts |
+| `WATUI_BRIDGE_MESSAGE_RETENTION` | Bridge only: maximum message age included in history sync and displayed (Go duration, default `48h`; e.g. `72h` or `30m`) |
 | `WATBRIDGE_ADDR` | Bridge only: address the bridge listens on, as host:port (default `127.0.0.1:8080`, this machine only). See [Who can reach the bridge](#who-can-reach-the-bridge) before changing it |
 
 Notifications fire only for incoming messages in chats you are not viewing, and only for

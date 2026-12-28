@@ -251,7 +251,6 @@ type ChatInfo struct {
 	IsGroup     bool   `json:"is_group"`
 	IsCommunity bool   `json:"is_community,omitempty"`
 	IsArchived  bool   `json:"is_archived,omitempty"`
-	IsMention   bool   `json:"is_mention,omitempty"`
 	LastMsg     string `json:"last_message"`
 	Unread      int    `json:"unread_count"`
 	Presence    bool   `json:"presence"`
@@ -295,6 +294,19 @@ type MessageInfo struct {
 	QuotedSenderJID  string `json:"quoted_sender_jid,omitempty"`
 	QuotedSenderName string `json:"quoted_sender_name,omitempty"`
 	QuotedFromMe     bool   `json:"quoted_from_me,omitempty"`
+	MentionedMe      bool   `json:"mentioned_me,omitempty"`
+}
+
+type MentionInfo struct {
+	MessageInfo
+	ChatJID  string `json:"chat_jid"`
+	ChatName string `json:"chat_name"`
+}
+
+type MentionsResponse struct {
+	Success  bool          `json:"success"`
+	Mentions []MentionInfo `json:"mentions"`
+	Message  string        `json:"message"`
 }
 
 // GetContactsFromDatabase retrieves contacts from the bridge by querying chats
@@ -338,7 +350,6 @@ func (bc *BridgeClient) GetContactsFromDatabase() ([]types.Contact, error) {
 			IsGroup:         chat.IsGroup,
 			IsCommunity:     chat.IsCommunity,
 			IsArchived:      chat.IsArchived,
-			IsMention:       chat.IsMention,
 			Presence:        chat.Presence,
 			Icon:            icon,
 			LastMsg:         chat.LastMsg,
@@ -393,27 +404,80 @@ func (bc *BridgeClient) GetMessagesFromDatabase(chatJID string, limit int) ([]ty
 		return []types.Message{}, fmt.Errorf("failed to decode response: %w", err)
 	}
 
-	var messages []types.Message
-	for _, msg := range result.Messages {
-		messages = append(messages, types.Message{
-			ID:         msg.ID,
-			From:       msg.From,
-			Text:       msg.Text,
-			Timestamp:  time.Unix(msg.Timestamp, 0),
-			Delivered:  true,
-			Read:       false,
-			IsOwn:      msg.IsFromMe,
-			ChatJID:    chatJID,
-			MediaType:  msg.MediaType,
-			Filename:   msg.Filename,
-			QuotedText: msg.QuotedText,
-			QuotedFrom: msg.QuotedSenderName,
-			QuotedOwn:  msg.QuotedFromMe,
-			SenderName: msg.SenderName,
+	return convertMessages(chatJID, result.Messages), nil
+}
+
+func (bc *BridgeClient) GetMessagesAround(chatJID, messageID string, limit int) ([]types.Message, error) {
+	endpoint := fmt.Sprintf("%s/api/messages?chat_jid=%s&message_id=%s&limit=%d",
+		bc.baseURL, url.QueryEscape(chatJID), url.QueryEscape(messageID), limit)
+	resp, err := bc.httpClient.Get(endpoint)
+	if err != nil {
+		return nil, fmt.Errorf("failed to fetch message context: %w", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("bridge returned status %d for message context", resp.StatusCode)
+	}
+	var result MessagesResponse
+	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
+		return nil, fmt.Errorf("failed to decode message context: %w", err)
+	}
+	if !result.Success {
+		return nil, fmt.Errorf("bridge error: %s", result.Message)
+	}
+	return convertMessages(chatJID, result.Messages), nil
+}
+
+// GetMentions returns the group messages meant for you, newest first: each one
+// @mentions you or everyone (MentionedMe), or replies to your message (QuotedOwn).
+func (bc *BridgeClient) GetMentions(limit int) ([]types.Message, error) {
+	endpoint := fmt.Sprintf("%s/api/mentions?limit=%d", bc.baseURL, limit)
+	resp, err := bc.httpClient.Get(endpoint)
+	if err != nil {
+		return nil, fmt.Errorf("failed to fetch mentions: %w", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("bridge returned status %d for mentions", resp.StatusCode)
+	}
+	var result MentionsResponse
+	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
+		return nil, fmt.Errorf("failed to decode mentions: %w", err)
+	}
+	if !result.Success {
+		return nil, fmt.Errorf("bridge error: %s", result.Message)
+	}
+	mentions := make([]types.Message, 0, len(result.Mentions))
+	for _, item := range result.Mentions {
+		msg := convertMessages(item.ChatJID, []MessageInfo{item.MessageInfo})[0]
+		msg.ChatName = item.ChatName
+		mentions = append(mentions, msg)
+	}
+	return mentions, nil
+}
+
+func convertMessages(chatJID string, messages []MessageInfo) []types.Message {
+	out := make([]types.Message, 0, len(messages))
+	for _, msg := range messages {
+		out = append(out, types.Message{
+			ID:          msg.ID,
+			From:        msg.From,
+			Text:        msg.Text,
+			Timestamp:   time.Unix(msg.Timestamp, 0),
+			Delivered:   true,
+			Read:        false,
+			IsOwn:       msg.IsFromMe,
+			ChatJID:     chatJID,
+			MediaType:   msg.MediaType,
+			Filename:    msg.Filename,
+			QuotedText:  msg.QuotedText,
+			QuotedFrom:  msg.QuotedSenderName,
+			QuotedOwn:   msg.QuotedFromMe,
+			SenderName:  msg.SenderName,
+			MentionedMe: msg.MentionedMe,
 		})
 	}
-
-	return messages, nil
+	return out
 }
 
 // fetchChatsFromBridge makes a request to the bridge to get chats
@@ -580,21 +644,22 @@ func (bc *BridgeClient) GetUpdates(after int64) (int64, []types.Message, error) 
 	messages := make([]types.Message, 0, len(result.Messages))
 	for _, u := range result.Messages {
 		messages = append(messages, types.Message{
-			ID:         u.ID,
-			From:       u.From,
-			Text:       u.Text,
-			Timestamp:  time.Unix(u.Timestamp, 0),
-			Delivered:  true,
-			IsOwn:      u.IsFromMe,
-			ChatJID:    u.ChatJID,
-			ChatName:   u.ChatName,
-			MediaType:  u.MediaType,
-			Filename:   u.Filename,
-			QuotedText: u.QuotedText,
-			QuotedFrom: u.QuotedSenderName,
-			QuotedOwn:  u.QuotedFromMe,
-			SenderName: u.SenderName,
-			ChatMuted:  u.ChatMuted,
+			ID:          u.ID,
+			From:        u.From,
+			Text:        u.Text,
+			Timestamp:   time.Unix(u.Timestamp, 0),
+			Delivered:   true,
+			IsOwn:       u.IsFromMe,
+			ChatJID:     u.ChatJID,
+			ChatName:    u.ChatName,
+			MediaType:   u.MediaType,
+			Filename:    u.Filename,
+			QuotedText:  u.QuotedText,
+			QuotedFrom:  u.QuotedSenderName,
+			QuotedOwn:   u.QuotedFromMe,
+			SenderName:  u.SenderName,
+			ChatMuted:   u.ChatMuted,
+			MentionedMe: u.MentionedMe,
 		})
 	}
 	return result.Cursor, messages, nil

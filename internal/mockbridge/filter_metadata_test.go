@@ -13,7 +13,7 @@ func TestChatMetadataIsPresentInChatsResponse(t *testing.T) {
 	server := New(Options{Empty: true})
 	server.AddChat(Chat{
 		JID: "community@g.us", Name: "Community", IsGroup: true,
-		IsCommunity: true, IsArchived: true, IsMention: true,
+		IsCommunity: true, IsArchived: true,
 	})
 	httpServer := httptest.NewServer(server.Handler())
 	defer httpServer.Close()
@@ -28,5 +28,4 @@ func TestChatMetadataIsPresentInChatsResponse(t *testing.T) {
 	require.Len(t, result.Chats, 1)
 	require.True(t, result.Chats[0].IsCommunity)
 	require.True(t, result.Chats[0].IsArchived)
-	require.True(t, result.Chats[0].IsMention)
 }

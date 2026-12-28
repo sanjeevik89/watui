@@ -7,33 +7,34 @@ import (
 	"github.com/sanjeevik89/watui/pkg/types"
 )
 
-// ChatFilter limits the chat list to a kind of chat (keys 1-7).
+// ChatFilter limits the chat list to a kind of chat (keys 1-7). Like WhatsApp,
+// only Archived lists the chats you archived on your phone.
 type ChatFilter int
 
 const (
 	FilterAll         ChatFilter = iota // every chat except updates
-	FilterMentions                      // chats with mentions for the user
 	FilterDirect                        // direct chats with people
-	FilterGroups                        // groups
-	FilterCommunities                   // community chats
+	FilterGroups                        // groups outside communities
 	FilterUpdates                       // status updates, channels and business accounts
-	FilterArchives                      // archived chats and groups
+	FilterMentions                      // groups with messages that mention or reply to you
+	FilterArchived                      // chats archived on your phone
+	FilterCommunities                   // communities and the groups in them
 )
 
 func (f ChatFilter) String() string {
 	switch f {
-	case FilterMentions:
-		return "Mentions"
 	case FilterDirect:
-		return "DM"
+		return "Direct"
 	case FilterGroups:
 		return "Groups"
-	case FilterCommunities:
-		return "Communities"
 	case FilterUpdates:
 		return "Updates"
-	case FilterArchives:
-		return "Archives"
+	case FilterMentions:
+		return "Mentions"
+	case FilterArchived:
+		return "Archived"
+	case FilterCommunities:
+		return "Communities"
 	default:
 		return "All"
 	}
@@ -41,13 +42,8 @@ func (f ChatFilter) String() string {
 
 // filterKeys maps the number keys to the chat filters.
 var filterKeys = map[string]ChatFilter{
-	"1": FilterAll,
-	"2": FilterMentions,
-	"3": FilterDirect,
-	"4": FilterGroups,
-	"5": FilterCommunities,
-	"6": FilterUpdates,
-	"7": FilterArchives,
+	"1": FilterAll, "2": FilterDirect, "3": FilterGroups, "4": FilterUpdates, "5": FilterMentions,
+	"6": FilterArchived, "7": FilterCommunities,
 }
 
 // statusChatJID is the chat WhatsApp delivers status updates in. Each message
@@ -65,7 +61,7 @@ func isChannelChat(jid string) bool {
 
 // isUpdatesChat reports the chats WhatsApp keeps in its Updates tab, status
 // updates and channels: things to read, not conversations with you. They have
-// their own filter (key 6), are left out of "all", are never notified and
+// their own filter (key 4), are left out of "all", are never notified and
 // can't be written in.
 func isUpdatesChat(jid string) bool { return isStatusChat(jid) || isChannelChat(jid) }
 
@@ -75,7 +71,7 @@ func isBusinessChat(c types.Contact) bool {
 	return c.IsBusiness && !c.IsGroup && !isUpdatesChat(c.JID)
 }
 
-// inUpdatesList reports the chats listed under Updates (key 6) instead of with
+// inUpdatesList reports the chats listed under Updates (key 4) instead of with
 // all, direct and groups: status updates, channels and business accounts. Unlike
 // the other two, a business chat is still a conversation: it notifies, counts as
 // unread and can be written in, so only where it is listed follows this.
@@ -125,6 +121,8 @@ func kindLabel(c types.Contact) string {
 		return "status updates"
 	case isChannelChat(c.JID):
 		return "channel"
+	case c.IsGroup && c.IsCommunity:
+		return "community group"
 	case c.IsGroup:
 		return "group"
 	case isBusinessChat(c):
@@ -170,33 +168,32 @@ func FilterSortChats(contacts []types.Contact, opts ChatListOptions) []types.Con
 	out := make([]types.Contact, 0, len(contacts))
 	for _, c := range contacts {
 		updates := inUpdatesList(c)
+		if c.IsArchived != (opts.Filter == FilterArchived) {
+			continue // archived chats are listed under Archived only, and all of them there
+		}
 		switch opts.Filter {
 		case FilterAll:
-			if updates || c.IsArchived {
-				continue
-			}
-		case FilterMentions:
-			if !c.IsMention || c.IsArchived {
+			if updates {
 				continue
 			}
 		case FilterDirect:
-			if c.IsGroup || updates || c.IsArchived {
+			if c.IsGroup || updates {
 				continue
 			}
 		case FilterGroups:
-			if !c.IsGroup || c.IsCommunity || updates || c.IsArchived {
-				continue
-			}
-		case FilterCommunities:
-			if !c.IsCommunity || c.IsArchived {
+			if !c.IsGroup || c.IsCommunity || updates {
 				continue
 			}
 		case FilterUpdates:
-			if !updates || c.IsArchived {
+			if !updates {
 				continue
 			}
-		case FilterArchives:
-			if !c.IsArchived {
+		case FilterMentions:
+			if !c.IsGroup || updates {
+				continue
+			}
+		case FilterCommunities:
+			if !c.IsCommunity || updates {
 				continue
 			}
 		}

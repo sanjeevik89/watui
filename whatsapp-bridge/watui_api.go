@@ -25,7 +25,6 @@ import (
 func (store *MessageStore) migrate() error {
 	alters := []string{
 		"ALTER TABLE chats ADD COLUMN unread_count INTEGER NOT NULL DEFAULT 0",
-		"ALTER TABLE chats ADD COLUMN has_mention INTEGER NOT NULL DEFAULT 0",
 		"ALTER TABLE chats ADD COLUMN is_community INTEGER NOT NULL DEFAULT 0",
 		"ALTER TABLE chats ADD COLUMN community_known INTEGER NOT NULL DEFAULT 0",
 		"ALTER TABLE messages ADD COLUMN quoted_text TEXT",
@@ -34,6 +33,8 @@ func (store *MessageStore) migrate() error {
 		"ALTER TABLE messages ADD COLUMN direct_path TEXT",
 		"ALTER TABLE messages ADD COLUMN quoted_id TEXT",
 		"ALTER TABLE messages ADD COLUMN quoted_sender_jid TEXT",
+		"ALTER TABLE messages ADD COLUMN mentioned_me INTEGER NOT NULL DEFAULT 0",
+		"ALTER TABLE messages ADD COLUMN mentioned_jids TEXT",
 	}
 	for _, stmt := range alters {
 		if _, err := store.db.Exec(stmt); err != nil && !strings.Contains(err.Error(), "duplicate column") {
@@ -54,16 +55,7 @@ func (store *MessageStore) AddUnread(chatJID string, n int) error {
 
 // SetUnread overwrites a chat's unread counter (history sync, read receipts).
 func (store *MessageStore) SetUnread(chatJID string, n int) error {
-	_, err := store.db.Exec(
-		"UPDATE chats SET unread_count = ?, has_mention = CASE WHEN ? = 0 THEN 0 ELSE has_mention END WHERE jid = ?",
-		n, n, chatJID,
-	)
-	return err
-}
-
-// SetMentioned marks a chat with an unread mention, or clears that marker.
-func (store *MessageStore) SetMentioned(chatJID string, mentioned bool) error {
-	_, err := store.db.Exec("UPDATE chats SET has_mention = ? WHERE jid = ?", mentioned, chatJID)
+	_, err := store.db.Exec("UPDATE chats SET unread_count = ? WHERE jid = ?", n, chatJID)
 	return err
 }
 
@@ -80,6 +72,16 @@ func (store *MessageStore) SetMessageExtras(id, chatJID string, quote quoteInfo,
 	return err
 }
 
+// SetMessageMentions records who a message @mentions (mentioned_jids, space
+// separated) and whether that is you (mentioned_me).
+func (store *MessageStore) SetMessageMentions(id, chatJID string, mentions mentionInfo) error {
+	_, err := store.db.Exec(
+		"UPDATE messages SET mentioned_me = ?, mentioned_jids = ? WHERE id = ? AND chat_jid = ?",
+		mentions.Me, strings.Join(mentions.JIDs, " "), id, chatJID,
+	)
+	return err
+}
+
 // ListChats returns chats newest-first with a last-message preview and unread count.
 // limit <= 0 returns every chat.
 func (store *MessageStore) ListChats(limit int) ([]ChatInfo, error) {
@@ -88,10 +90,14 @@ func (store *MessageStore) ListChats(limit int) ([]ChatInfo, error) {
 	}
 	rows, err := store.db.Query(`
 		SELECT c.jid, COALESCE(c.name, ''), c.last_message_time, COALESCE(c.unread_count, 0),
-			COALESCE(c.has_mention, 0), COALESCE(c.is_community, 0), COALESCE(c.community_known, 0),
+			COALESCE(c.is_community, 0), COALESCE(c.community_known, 0),
 			COALESCE((
 				SELECT CASE WHEN COALESCE(m.content, '') <> '' THEN m.content ELSE '[' || m.media_type || ']' END
 				FROM messages m WHERE m.chat_jid = c.jid
+				ORDER BY m.timestamp DESC LIMIT 1
+			), ''),
+			COALESCE((
+				SELECT m.mentioned_jids FROM messages m WHERE m.chat_jid = c.jid
 				ORDER BY m.timestamp DESC LIMIT 1
 			), '')
 		FROM chats c
@@ -105,19 +111,22 @@ func (store *MessageStore) ListChats(limit int) ([]ChatInfo, error) {
 	ctx := context.Background()
 	mutes := newMuteCache(store)
 	chats := []ChatInfo{}
-	var askAbout []types.JID // direct chats not known to be businesses
+	var askAbout []types.JID  // direct chats not known to be businesses
+	var unclassified []string // groups not known to be in a community or not
 	for rows.Next() {
 		var c ChatInfo
 		var last sql.NullTime
+		var mentioned string
 		var communityKnown bool
-		if err := rows.Scan(&c.JID, &c.Name, &last, &c.Unread, &c.IsMention, &c.IsCommunity, &communityKnown, &c.LastMsg); err != nil {
+		if err := rows.Scan(&c.JID, &c.Name, &last, &c.Unread, &c.IsCommunity, &communityKnown,
+			&c.LastMsg, &mentioned); err != nil {
 			return nil, err
 		}
-		c.IsGroup = strings.HasSuffix(c.JID, "@g.us")
+		c.LastMsg = store.nameMentions(ctx, c.LastMsg, mentioned)
 		c.Name = store.names.ChatName(ctx, c.JID, c.Name)
 		c.IsArchived = store.isArchived(ctx, c.JID)
-		if c.IsGroup && !communityKnown {
-			store.lookupCommunity(c.JID)
+		if strings.HasSuffix(c.JID, "@g.us") && !communityKnown {
+			unclassified = append(unclassified, c.JID)
 		}
 		if jid, err := types.ParseJID(c.JID); err == nil && jid.Server != types.GroupServer {
 			c.Phone = store.names.Phone(ctx, jid)
@@ -133,15 +142,16 @@ func (store *MessageStore) ListChats(limit int) ([]ChatInfo, error) {
 		if last.Valid {
 			c.LastMessageTime = last.Time.Unix()
 		}
+		c.IsGroup = strings.HasSuffix(c.JID, "@g.us")
 		c.Presence = true // presence is not tracked yet
 		chats = append(chats, c)
 	}
-
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
 	rows.Close()
 	store.askAboutBusinesses(askAbout)
+	store.askAboutCommunities(unclassified)
 
 	// Every status update is someone else's: say whose the latest one is
 	for i := range chats {
@@ -152,50 +162,6 @@ func (store *MessageStore) ListChats(limit int) ([]ChatInfo, error) {
 		}
 	}
 	return chats, nil
-}
-
-// lookupCommunity requests group metadata once in the background so listing
-// chats does not block on a WhatsApp network round trip.
-func (store *MessageStore) lookupCommunity(chatJID string) {
-	if store.groups == nil {
-		return
-	}
-	store.communityMu.Lock()
-	if store.communityTried[chatJID] {
-		store.communityMu.Unlock()
-		return
-	}
-	store.communityTried[chatJID] = true
-	store.communityMu.Unlock()
-
-	go func() {
-		jid, err := types.ParseJID(chatJID)
-		if err != nil {
-			return
-		}
-		ctx, cancel := context.WithTimeout(context.Background(), groupLookupTimeout)
-		defer cancel()
-		info, err := store.groups.GetGroupInfo(ctx, jid)
-		if err != nil || info == nil {
-			store.communityMu.Lock()
-			delete(store.communityTried, chatJID)
-			store.communityMu.Unlock()
-			return
-		}
-		_, err = store.db.Exec(
-			"UPDATE chats SET is_community = ?, community_known = 1 WHERE jid = ?",
-			groupIsCommunity(info), chatJID,
-		)
-		if err != nil {
-			store.communityMu.Lock()
-			delete(store.communityTried, chatJID)
-			store.communityMu.Unlock()
-		}
-	}()
-}
-
-func groupIsCommunity(info *types.GroupInfo) bool {
-	return info != nil && (info.GroupParent.IsParent || !info.GroupLinkedParent.LinkedParentJID.IsEmpty())
 }
 
 // lastStatusAuthor names whoever posted the latest status update: "You" for your
@@ -217,17 +183,18 @@ func (store *MessageStore) lastStatusAuthor(ctx context.Context) string {
 	return store.names.SenderName(ctx, senderJID, sender, pushName)
 }
 
-// ListMessages returns up to limit messages from the last two hours, oldest first,
+// ListMessages returns up to limit messages inside the configured retention window, oldest first,
 // including IDs and media metadata so clients can quote and download them.
 func (store *MessageStore) ListMessages(chatJID string, limit int) ([]MessageInfo, error) {
-	twoHoursAgo := time.Now().Add(-2 * time.Hour)
+	windowStart := time.Now().Add(-store.retentionWindow)
 	rows, err := store.db.Query(`
 		SELECT COALESCE(m.id, ''), COALESCE(m.sender, ''), COALESCE(m.content, ''), m.timestamp, m.is_from_me,
 			COALESCE(m.media_type, ''), COALESCE(m.filename, ''), COALESCE(m.quoted_text, ''),
-			COALESCE(m.sender_jid, ''), COALESCE(m.sender_name, ''), `+quoteColumns+`
+			COALESCE(m.sender_jid, ''), COALESCE(m.sender_name, ''), COALESCE(m.mentioned_me, 0),
+			COALESCE(m.mentioned_jids, ''), `+quoteColumns+`
 		FROM messages m `+quoteJoin+`
 		WHERE m.chat_jid = ? AND m.timestamp >= ?
-		ORDER BY m.timestamp DESC LIMIT ?`, chatJID, twoHoursAgo, limit)
+		ORDER BY m.timestamp DESC LIMIT ?`, chatJID, windowStart, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -240,12 +207,14 @@ func (store *MessageStore) ListMessages(chatJID string, limit int) ([]MessageInf
 		var ts time.Time
 		var pushName string
 		var q storedQuote
+		var mentioned string
 		dest := append([]any{&m.ID, &m.From, &m.Text, &ts, &m.IsFromMe, &m.MediaType, &m.Filename, &m.QuotedText,
-			&m.SenderJID, &pushName}, q.scanDest()...)
+			&m.SenderJID, &pushName, &m.MentionedMe, &mentioned}, q.scanDest()...)
 		if err := rows.Scan(dest...); err != nil {
 			return nil, err
 		}
 		m.Timestamp = ts.Unix()
+		m.Text = store.nameMentions(ctx, m.Text, mentioned)
 		store.nameSender(ctx, &m, pushName)
 		store.nameQuote(ctx, &m, q)
 		newestFirst = append(newestFirst, m)
@@ -259,6 +228,130 @@ func (store *MessageStore) ListMessages(chatJID string, limit int) ([]MessageInf
 		messages = append(messages, newestFirst[i])
 	}
 	return messages, nil
+}
+
+// ListMessagesAround returns a bounded window centered on messageID, including
+// messages older than the normal recent-history window.
+func (store *MessageStore) ListMessagesAround(chatJID, messageID string, limit int) ([]MessageInfo, error) {
+	if limit <= 0 {
+		limit = 50
+	}
+	rows, err := store.db.Query(`
+		WITH ranked AS (
+			SELECT rowid, id, ROW_NUMBER() OVER (ORDER BY timestamp, id) AS position
+			FROM messages WHERE chat_jid = ?
+		), target AS (
+			SELECT position FROM ranked WHERE id = ? LIMIT 1
+		), selected AS (
+			SELECT ranked.rowid FROM ranked, target
+			WHERE ranked.position BETWEEN target.position - (? - 1) / 2 AND target.position + ? / 2
+		)
+		SELECT COALESCE(m.id, ''), COALESCE(m.sender, ''), COALESCE(m.content, ''), m.timestamp, m.is_from_me,
+			COALESCE(m.media_type, ''), COALESCE(m.filename, ''), COALESCE(m.quoted_text, ''),
+			COALESCE(m.sender_jid, ''), COALESCE(m.sender_name, ''), COALESCE(m.mentioned_me, 0),
+			COALESCE(m.mentioned_jids, ''), `+quoteColumns+`
+		FROM messages m `+quoteJoin+`
+		WHERE m.rowid IN (SELECT rowid FROM selected)
+		ORDER BY m.timestamp ASC`, chatJID, messageID, limit, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	ctx := context.Background()
+	var messages []MessageInfo
+	for rows.Next() {
+		var m MessageInfo
+		var ts time.Time
+		var pushName string
+		var q storedQuote
+		var mentioned string
+		dest := append([]any{&m.ID, &m.From, &m.Text, &ts, &m.IsFromMe, &m.MediaType, &m.Filename, &m.QuotedText,
+			&m.SenderJID, &pushName, &m.MentionedMe, &mentioned}, q.scanDest()...)
+		if err := rows.Scan(dest...); err != nil {
+			return nil, err
+		}
+		m.Timestamp = ts.Unix()
+		m.Text = store.nameMentions(ctx, m.Text, mentioned)
+		store.nameSender(ctx, &m, pushName)
+		store.nameQuote(ctx, &m, q)
+		messages = append(messages, m)
+	}
+	return messages, rows.Err()
+}
+
+type MentionInfo struct {
+	MessageInfo
+	ChatJID  string `json:"chat_jid"`
+	ChatName string `json:"chat_name"`
+}
+
+type MentionsResponse struct {
+	Success  bool          `json:"success"`
+	Message  string        `json:"message"`
+	Mentions []MentionInfo `json:"mentions"`
+}
+
+// ListMentions returns, newest first, the incoming group messages inside the
+// retention window that are meant for you, like the @ WhatsApp puts on a group:
+// ones that @mention you or everyone (mentioned_me), and replies to your messages
+// (quoted_from_me). A mention stored before the bridge recorded mentions is found
+// by your number in its text.
+func (store *MessageStore) ListMentions(limit int) ([]MentionInfo, error) {
+	if limit <= 0 {
+		limit = 500
+	}
+	own := store.names.OwnJIDs()
+	forYou := []string{"m.mentioned_me = 1", "(q.id IS NOT NULL AND q.is_from_me = 1)"}
+	args := []any{time.Now().Add(-store.retentionWindow)}
+	for _, jid := range own {
+		forYou = append(forYou, "m.quoted_sender_jid = ?", "m.content GLOB ?", "m.content GLOB ?")
+		args = append(args, jid.String(), "*@"+jid.User+"[^0-9]*", "*@"+jid.User)
+	}
+	args = append(args, limit)
+	rows, err := store.db.Query(`
+		SELECT m.chat_jid, COALESCE(c.name, ''), COALESCE(m.id, ''), COALESCE(m.sender, ''),
+			COALESCE(m.content, ''), m.timestamp, COALESCE(m.media_type, ''), COALESCE(m.filename, ''),
+			COALESCE(m.quoted_text, ''), COALESCE(m.sender_jid, ''), COALESCE(m.sender_name, ''),
+			COALESCE(m.mentioned_me, 0), COALESCE(m.mentioned_jids, ''), `+quoteColumns+`
+		FROM messages m LEFT JOIN chats c ON c.jid = m.chat_jid `+quoteJoin+`
+		WHERE m.is_from_me = 0 AND m.chat_jid LIKE '%@g.us' AND m.timestamp >= ?
+			AND (`+strings.Join(forYou, " OR ")+`)
+		ORDER BY m.timestamp DESC, m.rowid DESC LIMIT ?`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	ctx := context.Background()
+	mentions := make([]MentionInfo, 0)
+	for rows.Next() {
+		var item MentionInfo
+		var ts time.Time
+		var pushName, mentioned string
+		var q storedQuote
+		dest := append([]any{&item.ChatJID, &item.ChatName, &item.ID, &item.From, &item.Text, &ts,
+			&item.MediaType, &item.Filename, &item.QuotedText, &item.SenderJID, &pushName,
+			&item.MentionedMe, &mentioned}, q.scanDest()...)
+		if err := rows.Scan(dest...); err != nil {
+			return nil, err
+		}
+		item.Timestamp = ts.Unix()
+		for _, jid := range own {
+			if hasMentionOf(item.Text, jid.User) {
+				item.MentionedMe = true
+				if !strings.Contains(" "+mentioned+" ", " "+jid.String()+" ") {
+					mentioned += " " + jid.String() // an old row: name the mention after all
+				}
+			}
+		}
+		item.Text = store.nameMentions(ctx, item.Text, mentioned)
+		store.nameSender(ctx, &item.MessageInfo, pushName)
+		store.nameQuote(ctx, &item.MessageInfo, q)
+		item.ChatName = store.names.ChatName(ctx, item.ChatJID, item.ChatName)
+		mentions = append(mentions, item)
+	}
+	return mentions, rows.Err()
 }
 
 // UpdateInfo is one stored message in the live update feed. ChatMuted is true
@@ -293,7 +386,8 @@ func (store *MessageStore) ListUpdates(after int64, limit int) (int64, []UpdateI
 		SELECT m.rowid, COALESCE(m.id, ''), m.chat_jid, COALESCE(c.name, ''), COALESCE(m.sender, ''),
 			COALESCE(m.content, ''), m.timestamp, m.is_from_me, COALESCE(m.media_type, ''),
 			COALESCE(m.filename, ''), COALESCE(m.quoted_text, ''),
-			COALESCE(m.sender_jid, ''), COALESCE(m.sender_name, ''), `+quoteColumns+`
+			COALESCE(m.sender_jid, ''), COALESCE(m.sender_name, ''), COALESCE(m.mentioned_me, 0),
+			COALESCE(m.mentioned_jids, ''), `+quoteColumns+`
 		FROM messages m LEFT JOIN chats c ON c.jid = m.chat_jid `+quoteJoin+`
 		WHERE m.rowid > ?
 		ORDER BY m.rowid ASC LIMIT ?`, after, limit)
@@ -311,12 +405,14 @@ func (store *MessageStore) ListUpdates(after int64, limit int) (int64, []UpdateI
 		var ts time.Time
 		var pushName string
 		var q storedQuote
-		dest := append([]any{&rowid, &u.ID, &u.ChatJID, &u.ChatName, &u.From, &u.Text, &ts,
-			&u.IsFromMe, &u.MediaType, &u.Filename, &u.QuotedText, &u.SenderJID, &pushName}, q.scanDest()...)
+		var mentioned string
+		dest := append([]any{&rowid, &u.ID, &u.ChatJID, &u.ChatName, &u.From, &u.Text, &ts, &u.IsFromMe,
+			&u.MediaType, &u.Filename, &u.QuotedText, &u.SenderJID, &pushName, &u.MentionedMe, &mentioned}, q.scanDest()...)
 		if err := rows.Scan(dest...); err != nil {
 			return after, nil, err
 		}
 		u.Timestamp = ts.Unix()
+		u.Text = store.nameMentions(ctx, u.Text, mentioned)
 		u.ChatName = store.names.ChatName(ctx, u.ChatJID, u.ChatName)
 		u.ChatMuted = !mutes.until(ctx, u.ChatJID).IsZero()
 		store.nameSender(ctx, &u.MessageInfo, pushName)
@@ -468,6 +564,25 @@ func writeJSON(w http.ResponseWriter, status int, v interface{}) {
 
 // registerWatuiHandlers adds the WaTUI-specific endpoints to the default mux.
 func registerWatuiHandlers(client *whatsmeow.Client, store *MessageStore) {
+	http.HandleFunc("/api/mentions", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet {
+			http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		limit := 500
+		if s := r.URL.Query().Get("limit"); s != "" {
+			if parsed, err := stringToInt(s); err == nil && parsed > 0 {
+				limit = min(parsed, 500)
+			}
+		}
+		mentions, err := store.ListMentions(limit)
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, MentionsResponse{Success: false, Message: fmt.Sprintf("Failed to get mentions: %v", err)})
+			return
+		}
+		writeJSON(w, http.StatusOK, MentionsResponse{Success: true, Message: fmt.Sprintf("Retrieved %d mentions", len(mentions)), Mentions: mentions})
+	})
+
 	// GET /api/updates?after=<cursor>&limit=<n>
 	http.HandleFunc("/api/updates", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet {

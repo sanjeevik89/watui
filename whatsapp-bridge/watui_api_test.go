@@ -1,10 +1,12 @@
 package main
 
 import (
+	"fmt"
 	"testing"
 	"time"
 
 	waProto "go.mau.fi/whatsmeow/binary/proto"
+	"go.mau.fi/whatsmeow/types"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -82,21 +84,103 @@ func TestListMessagesOldestFirstWithIDs(t *testing.T) {
 	s.StoreChat(chat, "A", now)
 	storeText(t, s, "m1", chat, "first", now.Add(-2*time.Minute), false)
 	storeText(t, s, "m2", chat, "second", now.Add(-time.Minute), true)
-	storeText(t, s, "old", chat, "too old", now.Add(-3*time.Hour), false)
+	storeText(t, s, "within-window", chat, "within two days", now.Add(-24*time.Hour), false)
+	storeText(t, s, "old", chat, "too old", now.Add(-3*24*time.Hour), false)
 	s.SetMessageExtras("m2", chat, quoteInfo{Text: "first"}, "me@s.whatsapp.net", "")
 
 	msgs, err := s.ListMessages(chat, 50)
 	if err != nil {
 		t.Fatalf("ListMessages: %v", err)
 	}
-	if len(msgs) != 2 {
-		t.Fatalf("want 2 messages inside the 2h window, got %d", len(msgs))
+	if len(msgs) != 3 {
+		t.Fatalf("want 3 messages inside the 2d window, got %d", len(msgs))
 	}
-	if msgs[0].ID != "m1" || msgs[1].ID != "m2" {
-		t.Fatalf("not oldest-first: %s, %s", msgs[0].ID, msgs[1].ID)
+	if msgs[0].ID != "within-window" || msgs[1].ID != "m1" || msgs[2].ID != "m2" {
+		t.Fatalf("not oldest-first: %s, %s, %s", msgs[0].ID, msgs[1].ID, msgs[2].ID)
 	}
-	if msgs[1].QuotedText != "first" || !msgs[1].IsFromMe {
-		t.Fatalf("extras missing: %+v", msgs[1])
+	if msgs[2].QuotedText != "first" || !msgs[2].IsFromMe {
+		t.Fatalf("extras missing: %+v", msgs[2])
+	}
+}
+
+func TestListMessagesUsesConfiguredRetentionWindow(t *testing.T) {
+	t.Setenv(messageRetentionEnv, "24h")
+	s := newTestStore(t)
+	now := time.Now()
+	chat := "a@s.whatsapp.net"
+	s.StoreChat(chat, "A", now)
+	storeText(t, s, "recent", chat, "recent", now.Add(-12*time.Hour), false)
+	storeText(t, s, "outside-window", chat, "outside", now.Add(-36*time.Hour), false)
+
+	msgs, err := s.ListMessages(chat, 50)
+	if err != nil {
+		t.Fatalf("ListMessages: %v", err)
+	}
+	if len(msgs) != 1 || msgs[0].ID != "recent" {
+		t.Fatalf("configured 24h window returned %+v, want only recent message", msgs)
+	}
+}
+
+func TestMessageRetentionWindowDefaultsTo48Hours(t *testing.T) {
+	t.Setenv(messageRetentionEnv, "")
+	window, err := configuredMessageRetentionWindow()
+	if err != nil {
+		t.Fatalf("configuredMessageRetentionWindow: %v", err)
+	}
+	if window != 48*time.Hour {
+		t.Fatalf("default retention window = %s, want 48h", window)
+	}
+}
+
+func TestInvalidMessageRetentionWindow(t *testing.T) {
+	for _, value := range []string{"not-a-duration", "0s", "-1h"} {
+		t.Run(value, func(t *testing.T) {
+			t.Setenv(messageRetentionEnv, value)
+			if _, err := configuredMessageRetentionWindow(); err == nil {
+				t.Fatalf("accepted invalid retention duration %q", value)
+			}
+		})
+	}
+}
+
+func TestListMentionsAndLoadOlderMessageContext(t *testing.T) {
+	s := newTestStore(t)
+	s.names = newNameResolver(fakeSelf{newFakeContacts(), []types.JID{pnMe, lidMe}})
+	now := time.Now()
+	group, direct := grp.String(), pnPriya.String()
+	s.StoreChat(group, "Platform Team", now)
+	s.StoreChat(direct, "Priya", now)
+	for i := 0; i < 7; i++ {
+		id := fmt.Sprintf("older-%d", i)
+		storeText(t, s, id, group, id, now.Add(-time.Duration(3+i)*time.Hour), false)
+	}
+	storeText(t, s, "target", group, "Please review this", now.Add(-4*time.Hour), false)
+	storeText(t, s, "own", group, "my own mention", now.Add(-time.Hour), true)
+	storeText(t, s, "direct", direct, "not a group mention", now, false)
+	for _, id := range []string{"target", "own", "direct"} {
+		chat := group
+		if id == "direct" {
+			chat = direct
+		}
+		if err := s.SetMessageMentions(id, chat, mentionInfo{Me: true}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	mentions, err := s.ListMentions(500)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(mentions) != 1 || mentions[0].ID != "target" || mentions[0].ChatName != "Platform Team" || !mentions[0].MentionedMe {
+		t.Fatalf("ListMentions = %+v, want only the incoming group mention", mentions)
+	}
+
+	window, err := s.ListMessagesAround(group, "target", 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(window) != 3 || window[1].ID != "target" || window[1].Text != "Please review this" {
+		t.Fatalf("ListMessagesAround = %+v, want three messages centered on target", window)
 	}
 }
 

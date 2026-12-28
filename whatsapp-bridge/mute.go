@@ -32,16 +32,16 @@ func (d deviceContacts) GetChatSettings(ctx context.Context, jid types.JID) (typ
 	return dev.ChatSettings.GetChatSettings(ctx, jid)
 }
 
-// mutedUntil is when the chat's mute ends, or the zero time if it isn't muted at
-// now. WhatsApp may record the mute of a direct chat under its phone number or
-// under its LID, so both are checked.
-func (s *MessageStore) mutedUntil(ctx context.Context, chatJID string, now time.Time) time.Time {
+// settingsOf returns the settings your phone synced for a chat. WhatsApp may
+// record those of a direct chat under its phone number or under its LID, so
+// both are returned.
+func (s *MessageStore) settingsOf(ctx context.Context, chatJID string) []types.LocalChatSettings {
 	if s.settings == nil {
-		return time.Time{}
+		return nil
 	}
 	jid, err := types.ParseJID(chatJID)
 	if err != nil || jid.IsEmpty() {
-		return time.Time{}
+		return nil
 	}
 	jid = jid.ToNonAD()
 	jids := []types.JID{jid}
@@ -50,36 +50,33 @@ func (s *MessageStore) mutedUntil(ctx context.Context, chatJID string, now time.
 			jids = append(jids, alt.ToNonAD())
 		}
 	}
-	var until time.Time
+	var found []types.LocalChatSettings
 	for _, j := range jids {
-		cs, err := s.settings.GetChatSettings(ctx, j)
-		if err == nil && cs.Found && cs.MutedUntil.After(now) && cs.MutedUntil.After(until) {
+		if cs, err := s.settings.GetChatSettings(ctx, j); err == nil && cs.Found {
+			found = append(found, cs)
+		}
+	}
+	return found
+}
+
+// mutedUntil is when the chat's mute ends, or the zero time if it isn't muted at
+// now.
+func (s *MessageStore) mutedUntil(ctx context.Context, chatJID string, now time.Time) time.Time {
+	var until time.Time
+	for _, cs := range s.settingsOf(ctx, chatJID) {
+		if cs.MutedUntil.After(now) && cs.MutedUntil.After(until) {
 			until = cs.MutedUntil
 		}
 	}
 	return until
 }
 
-// isArchived follows the phone's synchronized local chat setting, checking
-// both the stored JID and its phone/LID alternative.
+// isArchived reports whether you archived the chat on your phone. Archiving is
+// synced to linked devices as app state too, and whatsmeow keeps it with the
+// chat's settings.
 func (s *MessageStore) isArchived(ctx context.Context, chatJID string) bool {
-	if s.settings == nil {
-		return false
-	}
-	jid, err := types.ParseJID(chatJID)
-	if err != nil || jid.IsEmpty() {
-		return false
-	}
-	jid = jid.ToNonAD()
-	jids := []types.JID{jid}
-	if jid.Server == types.DefaultUserServer || jid.Server == types.HiddenUserServer {
-		if alt, err := s.settings.GetAltJID(ctx, jid); err == nil && !alt.IsEmpty() {
-			jids = append(jids, alt.ToNonAD())
-		}
-	}
-	for _, candidate := range jids {
-		settings, err := s.settings.GetChatSettings(ctx, candidate)
-		if err == nil && settings.Found && settings.Archived {
+	for _, cs := range s.settingsOf(ctx, chatJID) {
+		if cs.Archived {
 			return true
 		}
 	}

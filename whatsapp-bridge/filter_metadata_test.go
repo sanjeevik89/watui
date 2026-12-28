@@ -2,17 +2,61 @@ package main
 
 import (
 	"context"
+	"errors"
+	"sync"
 	"testing"
 	"time"
 
-	waProto "go.mau.fi/whatsmeow/binary/proto"
 	"go.mau.fi/whatsmeow/types"
 )
 
-type communityGroups map[types.JID]*types.GroupInfo
+// fakeJoined lists your groups, counting the requests.
+type fakeJoined struct {
+	mu     sync.Mutex
+	groups []*types.GroupInfo
+	err    error
+	asked  int
+}
 
-func (g communityGroups) GetGroupInfo(_ context.Context, jid types.JID) (*types.GroupInfo, error) {
-	return g[jid], nil
+func (f *fakeJoined) GetJoinedGroups(context.Context) ([]*types.GroupInfo, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.asked++
+	return f.groups, f.err
+}
+
+func (f *fakeJoined) requests() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.asked
+}
+
+func waitForCommunityLookup(t *testing.T, s *MessageStore) {
+	t.Helper()
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		s.communities.mu.Lock()
+		running := s.communities.running
+		s.communities.mu.Unlock()
+		if !running {
+			return
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	t.Fatal("the community lookup did not finish")
+}
+
+func chatsNamed(t *testing.T, s *MessageStore) map[string]ChatInfo {
+	t.Helper()
+	chats, err := s.ListChats(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	byJID := map[string]ChatInfo{}
+	for _, c := range chats {
+		byJID[c.JID] = c
+	}
+	return byJID
 }
 
 func TestGroupIsCommunity(t *testing.T) {
@@ -26,85 +70,103 @@ func TestGroupIsCommunity(t *testing.T) {
 	}
 }
 
-func TestMentionsAnyJIDMatchesPhoneAndLID(t *testing.T) {
-	own := []types.JID{pnPriya, lidPriya}
-	for _, mention := range []types.JID{pnPriya, lidPriya} {
-		msg := &waProto.Message{ExtendedTextMessage: &waProto.ExtendedTextMessage{
-			ContextInfo: &waProto.ContextInfo{MentionedJID: []string{mention.String()}},
-		}}
-		if !mentionsAnyJID(msg, own) {
-			t.Errorf("mention of own identity %s was not found", mention)
+// One request for all your groups classifies every group in the chat list; a
+// group you are no longer in is an ordinary group, and nothing is asked again.
+func TestCommunitiesAreAskedAboutOnceForAllGroups(t *testing.T) {
+	s := newTestStore(t)
+	now := time.Now()
+	announcements := types.NewJID("120363000000000071", types.GroupServer)
+	community := types.NewJID("120363000000000070", types.GroupServer)
+	left := types.NewJID("120363000000000072", types.GroupServer)
+	joined := &fakeJoined{groups: []*types.GroupInfo{
+		{JID: grp},
+		{JID: community, GroupParent: types.GroupParent{IsParent: true}},
+		{JID: announcements, GroupLinkedParent: types.GroupLinkedParent{LinkedParentJID: community}},
+	}}
+	s.joined = joined
+	for _, jid := range []types.JID{grp, community, announcements, left, pnPriya} {
+		if err := s.StoreChat(jid.String(), "", now); err != nil {
+			t.Fatal(err)
 		}
 	}
-	other := &waProto.Message{ExtendedTextMessage: &waProto.ExtendedTextMessage{
-		ContextInfo: &waProto.ContextInfo{MentionedJID: []string{grp.String()}},
-	}}
-	if mentionsAnyJID(other, own) {
-		t.Fatal("unrelated JID was reported as a mention")
+
+	chatsNamed(t, s)
+	waitForCommunityLookup(t, s)
+	got := chatsNamed(t, s)
+	for jid, want := range map[types.JID]bool{grp: false, community: true, announcements: true, left: false, pnPriya: false} {
+		if got[jid.String()].IsCommunity != want {
+			t.Errorf("%s IsCommunity = %v, want %v", jid, got[jid.String()].IsCommunity, want)
+		}
+	}
+	// A minute on, every group is classified, the one you left too: nothing to ask
+	s.communities.mu.Lock()
+	s.communities.askedAt = time.Now().Add(-communityAskEvery)
+	s.communities.mu.Unlock()
+	chatsNamed(t, s)
+	waitForCommunityLookup(t, s)
+	if n := joined.requests(); n != 1 {
+		t.Errorf("asked for your groups %d times, want once", n)
 	}
 }
 
-func TestListChatsReportsCommunityMetadata(t *testing.T) {
+// A failed request is not repeated on every chat list, only after a minute.
+func TestCommunityLookupIsRetriedAfterAnError(t *testing.T) {
 	s := newTestStore(t)
-	s.groups = communityGroups{
-		grp: {GroupLinkedParent: types.GroupLinkedParent{LinkedParentJID: types.NewJID("parent", types.GroupServer)}},
-	}
-	now := time.Now()
-	if err := s.StoreChat(grp.String(), "Group", now); err != nil {
+	joined := &fakeJoined{err: errors.New("offline")}
+	s.joined = joined
+	if err := s.StoreChat(grp.String(), "Group", time.Now()); err != nil {
 		t.Fatal(err)
 	}
 
-	deadline := time.Now().Add(time.Second)
-	for time.Now().Before(deadline) {
-		chats, err := s.ListChats(0)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if len(chats) == 1 && chats[0].IsCommunity {
-			return
-		}
-		time.Sleep(time.Millisecond * 10)
+	for i := 0; i < 3; i++ {
+		chatsNamed(t, s)
+		waitForCommunityLookup(t, s)
 	}
-	t.Fatal("community metadata was not reflected in the chat list")
+	if n := joined.requests(); n != 1 {
+		t.Fatalf("asked %d times within a minute of an error, want once", n)
+	}
+
+	joined.mu.Lock()
+	joined.err = nil
+	joined.groups = []*types.GroupInfo{{JID: grp, GroupLinkedParent: types.GroupLinkedParent{
+		LinkedParentJID: types.NewJID("120363000000000070", types.GroupServer)}}}
+	joined.mu.Unlock()
+	s.communities.mu.Lock()
+	s.communities.askedAt = time.Now().Add(-communityAskEvery)
+	s.communities.mu.Unlock()
+
+	chatsNamed(t, s)
+	waitForCommunityLookup(t, s)
+	if !chatsNamed(t, s)[grp.String()].IsCommunity {
+		t.Fatal("the group was not classified once the retry succeeded")
+	}
 }
 
-func TestArchivedChatsAndUnreadMentions(t *testing.T) {
+func TestArchivedChatsFollowThePhone(t *testing.T) {
 	ctx := context.Background()
 	s := newTestStore(t)
 	settings := newFakeSettings()
 	settings.link(lidPriya, pnPriya)
 	settings.chats[lidPriya] = types.LocalChatSettings{Archived: true}
+	settings.chats[grp] = types.LocalChatSettings{Archived: true, MutedUntil: time.Now().Add(time.Hour)}
 	s.settings = settings
 	if !s.isArchived(ctx, pnPriya.String()) {
 		t.Fatal("archived state stored under the alternate LID was not found")
 	}
 
 	now := time.Now()
-	if err := s.StoreChat(pnPriya.String(), "Priya", now); err != nil {
-		t.Fatal(err)
+	other := types.NewJID("15550100102", types.DefaultUserServer)
+	for _, jid := range []types.JID{pnPriya, grp, other} {
+		if err := s.StoreChat(jid.String(), "", now); err != nil {
+			t.Fatal(err)
+		}
 	}
-	if err := s.SetUnread(pnPriya.String(), 1); err != nil {
-		t.Fatal(err)
+	got := chatsNamed(t, s)
+	if !got[pnPriya.String()].IsArchived || !got[grp.String()].IsArchived || got[other.String()].IsArchived {
+		t.Fatalf("archived = %v %v %v, want true true false",
+			got[pnPriya.String()].IsArchived, got[grp.String()].IsArchived, got[other.String()].IsArchived)
 	}
-	if err := s.SetMentioned(pnPriya.String(), true); err != nil {
-		t.Fatal(err)
-	}
-	chats, err := s.ListChats(0)
-	if err != nil || len(chats) != 1 {
-		t.Fatalf("ListChats = %v, %v", chats, err)
-	}
-	if !chats[0].IsArchived || !chats[0].IsMention {
-		t.Fatalf("chat filter metadata = %+v", chats[0])
-	}
-
-	if err := s.SetUnread(pnPriya.String(), 0); err != nil {
-		t.Fatal(err)
-	}
-	chats, err = s.ListChats(0)
-	if err != nil || len(chats) != 1 {
-		t.Fatalf("ListChats after read = %v, %v", chats, err)
-	}
-	if chats[0].IsMention {
-		t.Fatal("reading the chat did not clear the mention marker")
+	if !got[grp.String()].Muted {
+		t.Error("an archived chat lost its mute")
 	}
 }

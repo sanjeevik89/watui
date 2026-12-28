@@ -45,19 +45,43 @@ type Message struct {
 
 // Database handler for storing message history
 type MessageStore struct {
-	db       *sql.DB
-	names    *NameResolver      // resolves chat and sender names when they are read; may be nil
-	settings chatSettingsSource // chats muted on your phone; may be nil
-	users    userInfoSource     // asked which direct chats are businesses; may be nil
-	business businessLookups    // the accounts already asked about
-	groups   groupInfoSource
+	db              *sql.DB
+	retentionWindow time.Duration
+	names           *NameResolver      // resolves chat and sender names when they are read; may be nil
+	settings        chatSettingsSource // chats muted on your phone; may be nil
+	users           userInfoSource     // asked which direct chats are businesses; may be nil
+	business        businessLookups    // the accounts already asked about
+	joined          joinedGroupsSource // asked which groups are in a community; may be nil
+	communities     communityLookups   // when it was last asked
+}
 
-	communityMu    sync.Mutex
-	communityTried map[string]bool
+const (
+	defaultMessageRetentionWindow = 48 * time.Hour
+	messageRetentionEnv           = "WATUI_BRIDGE_MESSAGE_RETENTION"
+)
+
+func configuredMessageRetentionWindow() (time.Duration, error) {
+	value := strings.TrimSpace(os.Getenv(messageRetentionEnv))
+	if value == "" {
+		return defaultMessageRetentionWindow, nil
+	}
+	window, err := time.ParseDuration(value)
+	if err != nil {
+		return 0, fmt.Errorf("invalid %s value %q: %w", messageRetentionEnv, value, err)
+	}
+	if window <= 0 {
+		return 0, fmt.Errorf("%s must be a positive duration, got %q", messageRetentionEnv, value)
+	}
+	return window, nil
 }
 
 // Initialize message store
 func NewMessageStore() (*MessageStore, error) {
+	retentionWindow, err := configuredMessageRetentionWindow()
+	if err != nil {
+		return nil, err
+	}
+
 	// Create directory for database if it doesn't exist
 	if err := os.MkdirAll("store", 0755); err != nil {
 		return nil, fmt.Errorf("failed to create store directory: %v", err)
@@ -100,7 +124,7 @@ func NewMessageStore() (*MessageStore, error) {
 		return nil, fmt.Errorf("failed to create tables: %v", err)
 	}
 
-	store := &MessageStore{db: db, communityTried: map[string]bool{}}
+	store := &MessageStore{db: db, retentionWindow: retentionWindow}
 	if err := store.migrate(); err != nil {
 		db.Close()
 		return nil, err
@@ -144,12 +168,12 @@ func (store *MessageStore) StoreMessage(id, chatJID, sender, content string, tim
 	return err
 }
 
-// Get messages from a chat - limited to last 2 hours
+// Get messages from a chat - limited to the configured retention window
 func (store *MessageStore) GetMessages(chatJID string, limit int) ([]Message, error) {
-	twoHoursAgo := time.Now().Add(-2 * time.Hour)
+	windowStart := time.Now().Add(-store.retentionWindow)
 	rows, err := store.db.Query(
 		"SELECT sender, content, timestamp, is_from_me, media_type, filename FROM messages WHERE chat_jid = ? AND timestamp >= ? ORDER BY timestamp DESC LIMIT ?",
-		chatJID, twoHoursAgo, limit,
+		chatJID, windowStart, limit,
 	)
 	if err != nil {
 		return nil, err
@@ -534,12 +558,12 @@ func handleMessage(client *whatsmeow.Client, messageStore *MessageStore, msg *ev
 		logger.Warnf("Failed to store message: %v", err)
 	} else {
 		messageStore.SetMessageExtras(msg.Info.ID, chatJID, extractQuote(msg.Message), msg.Info.Sender.ToNonAD().String(), pushName)
-		messageStore.SetDirectPath(msg.Info.ID, chatJID, extractDirectPath(msg.Message))
-		if !msg.Info.IsFromMe && mentionsAnyJID(msg.Message, ownJIDs(client)) {
-			if err := messageStore.SetMentioned(chatJID, true); err != nil {
-				logger.Warnf("Failed to mark chat mention: %v", err)
-			}
+		mentions := extractMentions(msg.Message, messageStore.names)
+		mentions.Me = mentions.Me && !msg.Info.IsFromMe
+		if err := messageStore.SetMessageMentions(msg.Info.ID, chatJID, mentions); err != nil {
+			logger.Warnf("Failed to store mention metadata: %v", err)
 		}
+		messageStore.SetDirectPath(msg.Info.ID, chatJID, extractDirectPath(msg.Message))
 		if msg.Info.IsFromMe {
 			// Sending from another device means the chat has been read there
 			messageStore.SetUnread(chatJID, 0)
@@ -583,9 +607,6 @@ type ChatInfo struct {
 	JID             string `json:"jid"`
 	Name            string `json:"name"`
 	IsGroup         bool   `json:"is_group"`
-	IsCommunity     bool   `json:"is_community,omitempty"`
-	IsArchived      bool   `json:"is_archived,omitempty"`
-	IsMention       bool   `json:"is_mention,omitempty"`
 	LastMsg         string `json:"last_message"`
 	LastMessageTime int64  `json:"last_message_time"`
 	Unread          int    `json:"unread_count"`
@@ -600,6 +621,10 @@ type ChatInfo struct {
 	// IsBusiness is true for a direct chat with a WhatsApp Business account.
 	// Always sent, like Muted.
 	IsBusiness bool `json:"is_business"`
+	// IsArchived is true while the chat is archived on your phone. IsCommunity is
+	// true for a community, or a group in one, once the bridge has asked.
+	IsArchived  bool `json:"is_archived,omitempty"`
+	IsCommunity bool `json:"is_community,omitempty"`
 }
 
 // ChatsListResponse represents the response for the chats list API
@@ -628,6 +653,7 @@ type MessageInfo struct {
 	QuotedSenderJID  string `json:"quoted_sender_jid,omitempty"`
 	QuotedSenderName string `json:"quoted_sender_name,omitempty"`
 	QuotedFromMe     bool   `json:"quoted_from_me,omitempty"`
+	MentionedMe      bool   `json:"mentioned_me,omitempty"`
 }
 
 // MessagesListResponse represents the response for the messages list API
@@ -775,7 +801,14 @@ func startRESTServer(ln net.Listener, listenAddr string, client *whatsmeow.Clien
 		}
 
 		// Get messages from the database (oldest first, with IDs and media info)
-		messages, err := messageStore.ListMessages(chatJID, limit)
+		messageID := r.URL.Query().Get("message_id")
+		var messages []MessageInfo
+		var err error
+		if messageID != "" {
+			messages, err = messageStore.ListMessagesAround(chatJID, messageID, limit)
+		} else {
+			messages, err = messageStore.ListMessages(chatJID, limit)
+		}
 		if err != nil {
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusInternalServerError)
@@ -905,9 +938,10 @@ func main() {
 	messageStore.names = newNameResolver(device)
 	// Mutes are read from whatsmeow's chat settings, kept in sync with your phone
 	messageStore.settings = device
-	messageStore.groups = groupSource(client)
 	// Business accounts: whatsmeow stores their names; ask about the rest once
 	messageStore.users = userSource(client)
+	// Community groups: asked about once for all your groups
+	messageStore.joined = joinedGroups(client)
 	nameRefresh := &debouncer{delay: 3 * time.Second, fn: func() { refreshNames(messageStore, logger) }}
 	var contactResync sync.Once
 
@@ -1079,13 +1113,6 @@ func main() {
 	}
 }
 
-func ownJIDs(client *whatsmeow.Client) []types.JID {
-	if client == nil {
-		return nil
-	}
-	return (deviceContacts{device: func() *store.Device { return client.Store }}).OwnJIDs()
-}
-
 // Handle history sync events
 func handleHistorySync(client *whatsmeow.Client, messageStore *MessageStore, historySync *events.HistorySync, logger waLog.Logger) {
 	fmt.Printf("Received history sync event with %d conversations\n", len(historySync.Data.Conversations))
@@ -1140,41 +1167,30 @@ func handleHistorySync(client *whatsmeow.Client, messageStore *MessageStore, his
 			// WhatsApp's own unread count for the conversation
 			messageStore.SetUnread(chatJID, int(conversation.GetUnreadCount()))
 
-			// Store messages - limited to last 2 hours
-			twoHoursAgo := time.Now().Add(-2 * time.Hour)
-			unreadRemaining := int(conversation.GetUnreadCount())
+			// Store messages - limited to the configured retention window
+			windowStart := time.Now().Add(-messageStore.retentionWindow)
 			for _, msg := range messages {
 				if msg == nil || msg.Message == nil {
 					continue
 				}
-				fromMe := msg.Message.Key != nil && msg.Message.Key.GetFromMe()
-				if !fromMe && unreadRemaining > 0 && msg.Message.Message != nil &&
-					mentionsAnyJID(msg.Message.Message, ownJIDs(client)) {
-					if err := messageStore.SetMentioned(chatJID, true); err != nil {
-						logger.Warnf("Failed to mark synced chat mention: %v", err)
-					}
-				}
-				if !fromMe && unreadRemaining > 0 {
-					unreadRemaining--
+
+				// Live messages arrive unwrapped; synced ones keep their wrapper, such
+				// as the ephemeral one every message in a disappearing chat has
+				raw := msg.Message.Message
+				if raw != nil {
+					raw = events.UnwrapMessage(raw)
 				}
 
 				// Extract text content
-				var content string
-				if msg.Message.Message != nil {
-					if conv := msg.Message.Message.GetConversation(); conv != "" {
-						content = conv
-					} else if ext := msg.Message.Message.GetExtendedTextMessage(); ext != nil {
-						content = ext.GetText()
-					}
-				}
+				content := extractTextContent(raw)
 
 				// Extract media info
 				var mediaType, filename, url string
 				var mediaKey, fileSHA256, fileEncSHA256 []byte
 				var fileLength uint64
 
-				if msg.Message.Message != nil {
-					mediaType, filename, url, mediaKey, fileSHA256, fileEncSHA256, fileLength = extractMediaInfo(msg.Message.Message)
+				if raw != nil {
+					mediaType, filename, url, mediaKey, fileSHA256, fileEncSHA256, fileLength = extractMediaInfo(raw)
 				}
 
 				// Log the message content for debugging
@@ -1217,9 +1233,9 @@ func handleHistorySync(client *whatsmeow.Client, messageStore *MessageStore, his
 					continue
 				}
 
-				// Skip messages older than 2 hours
-				if timestamp.Before(twoHoursAgo) {
-					logger.Infof("Skipping old message from %s (older than 2 hours)", timestamp.Format("2006-01-02 15:04:05"))
+				// Skip messages older than the retention window
+				if timestamp.Before(windowStart) {
+					logger.Infof("Skipping old message from %s (older than %s)", timestamp.Format("2006-01-02 15:04:05"), messageStore.retentionWindow)
 					continue
 				}
 
@@ -1252,8 +1268,13 @@ func handleHistorySync(client *whatsmeow.Client, messageStore *MessageStore, his
 					if !isFromMe {
 						pushName = cleanName(msg.Message.GetPushName())
 					}
-					messageStore.SetMessageExtras(msgID, chatJID, extractQuote(msg.Message.Message), senderJID, pushName)
-					messageStore.SetDirectPath(msgID, chatJID, extractDirectPath(msg.Message.Message))
+					messageStore.SetMessageExtras(msgID, chatJID, extractQuote(raw), senderJID, pushName)
+					mentions := extractMentions(raw, messageStore.names)
+					mentions.Me = mentions.Me && !isFromMe
+					if mentionErr := messageStore.SetMessageMentions(msgID, chatJID, mentions); mentionErr != nil {
+						logger.Warnf("Failed to store history mention metadata: %v", mentionErr)
+					}
+					messageStore.SetDirectPath(msgID, chatJID, extractDirectPath(raw))
 					// Log successful message storage
 					if mediaType != "" {
 						logger.Infof("Stored message: [%s] %s -> %s: [%s: %s] %s",

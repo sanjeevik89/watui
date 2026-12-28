@@ -20,7 +20,7 @@ const (
 	mockBank      = "15550100161"
 )
 
-// mockUpdates is what the mock bridge lists under Updates (key 6), newest first.
+// mockUpdates is what the mock bridge lists under Updates (key 4), newest first.
 var mockUpdates = []string{"Status", "Swift Parcel", "Terminal Tips", "Northwind Bank"}
 
 func chatNames(contacts []types.Contact) []string {
@@ -40,15 +40,18 @@ func TestUpdatesHaveTheirOwnFilter(t *testing.T) {
 		{JID: "120363000000000098@newsletter"},
 	}
 	for filter, want := range map[ChatFilter][]string{
-		FilterAll:     {"Ann", "Team"},
-		FilterDirect:  {"Ann"},
-		FilterGroups:  {"Team"},
-		FilterUpdates: {"Status", "Terminal Tips", unnamedChannel},
+		FilterAll:      {"Ann", "Team"},
+		FilterDirect:   {"Ann"},
+		FilterGroups:   {"Team"},
+		FilterUpdates:  {"Status", "Terminal Tips", unnamedChannel},
+		FilterMentions: {"Team"},
 	} {
 		assert.Equal(t, want, chatNames(FilterSortChats(contacts, ChatListOptions{Filter: filter})), filter.String())
 	}
-	assert.Equal(t, FilterUpdates, filterKeys["6"])
+	assert.Equal(t, FilterUpdates, filterKeys["4"])
 	assert.Equal(t, "Updates", FilterUpdates.String())
+	assert.Equal(t, FilterMentions, filterKeys["5"])
+	assert.Equal(t, "Mentions", FilterMentions.String())
 
 	status := contacts[2]
 	assert.Equal(t, "status", kindTag(status))
@@ -69,9 +72,9 @@ func TestUpdatesHaveTheirOwnFilter(t *testing.T) {
 	assert.Equal(t, []string{"dm", "grp"}, []string{kindTag(contacts[0]), kindTag(contacts[1])})
 }
 
-func TestKeySixListsStatusUpdatesAndChannels(t *testing.T) {
+func TestKeyFourListsStatusUpdatesAndChannels(t *testing.T) {
 	h := newHarness(t, 120, 34)
-	for _, k := range []string{"1", "2", "3", "4", "5", "7"} {
+	for _, k := range []string{"1", "2", "3"} {
 		h.keys(k)
 		names := chatNames(h.m.visibleChats())
 		assert.NotContains(t, names, "Status", "filter %s leaves out status updates", k)
@@ -79,7 +82,7 @@ func TestKeySixListsStatusUpdatesAndChannels(t *testing.T) {
 		assert.NotContains(t, names, "Swift Parcel", "filter %s leaves out business accounts", k)
 	}
 
-	h.keys("6")
+	h.keys("4")
 	require.Equal(t, mockUpdates, chatNames(h.m.visibleChats()))
 	screen := h.screen()
 	assert.Contains(t, screen, "filter: updates")
@@ -114,7 +117,7 @@ func TestUpdatesAreReadOnly(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h := newHarness(t, 120, 34)
-			h.keys("6")
+			h.keys("4")
 			h.open(tc.name)
 
 			for _, k := range []string{"enter", "tab"} {

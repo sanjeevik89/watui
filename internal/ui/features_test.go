@@ -11,7 +11,9 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/x/ansi"
 	"github.com/sanjeevik89/watui/internal/config"
+	"github.com/sanjeevik89/watui/internal/mockbridge"
 	"github.com/sanjeevik89/watui/pkg/types"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -102,10 +104,10 @@ func TestDraftsAreKeptPerChat(t *testing.T) {
 func TestFilterUnreadAndSortKeys(t *testing.T) {
 	m := readyModel(t, 100, 30)
 
-	m = press(m, "4")
+	m = press(m, "3")
 	assert.Equal(t, []string{"123456789@g.us"}, jids(m.visibleChats()))
 
-	m = press(m, "3")
+	m = press(m, "2")
 	assert.Len(t, m.visibleChats(), 9)
 
 	m = press(m, "1", "u")
@@ -121,17 +123,6 @@ func TestFilterUnreadAndSortKeys(t *testing.T) {
 	assert.Contains(t, view, "sort: alpha")
 	assert.Contains(t, view, "unread_only on")
 	assert.Contains(t, view, "CHATS (all · unread · A-Z)")
-}
-
-func TestFilterNumberKeysFollowRequestedOrder(t *testing.T) {
-	m := readyModel(t, 100, 30)
-	for key, want := range map[string]ChatFilter{
-		"1": FilterAll, "2": FilterMentions, "3": FilterDirect, "4": FilterGroups,
-		"5": FilterCommunities, "6": FilterUpdates, "7": FilterArchives,
-	} {
-		m = press(m, key)
-		assert.Equal(t, want, m.listOpts.Filter, "key %s selects %s", key, want)
-	}
 }
 
 func TestPaginationOpensTheChatOnTheNewPage(t *testing.T) {
@@ -209,7 +200,7 @@ func TestFinderOpensChatsAndJumpsToMessages(t *testing.T) {
 func TestFinderSelectsChatHiddenByFilter(t *testing.T) {
 	m := press(readyModel(t, 100, 30), "3", "ctrl+k", "bob", "enter")
 	assert.Equal(t, "9876543210@s.whatsapp.net", m.activeChat)
-	assert.Equal(t, FilterDirect, m.listOpts.Filter, "direct chat remains selectable in the DM filter")
+	assert.Equal(t, FilterAll, m.listOpts.Filter, "filter resets so the chat is selectable")
 	assert.Equal(t, m.activeChat, m.selectedJID())
 }
 
@@ -489,6 +480,175 @@ func dedupe(cs []types.Contact) []types.Contact {
 		}
 	}
 	return out
+}
+
+func TestMentionsFilterShowsGroupsInTheChatList(t *testing.T) {
+	h := newHarness(t, 120, 34)
+
+	h.keys("5")
+	require.Equal(t, FilterMentions, h.m.listOpts.Filter)
+	require.Len(t, h.m.visibleChats(), 2)
+	group := h.m.visibleChats()[0]
+	assert.Equal(t, "Platform Team", displayName(group))
+	assert.Equal(t, "@You can take a look at the test logs?", group.LastMsg)
+	family := h.m.visibleChats()[1]
+	assert.Equal(t, "Family", displayName(family), "a reply to your message counts too")
+	assert.Equal(t, "↪ Lovely ❤️ 1pm", family.LastMsg)
+
+	screen := h.screen()
+	assert.Contains(t, screen, "filter: mentions")
+	assert.Contains(t, screen, "Platform Team")
+	assert.Contains(t, screen, "@You can take a look at the tes")
+	assert.Contains(t, screen, "↪ Lovely")
+	assert.NotContains(t, screen, "Enter: open chat at message")
+
+	h.keys("enter")
+	assert.Equal(t, "120363000000000001@g.us", h.m.activeChat)
+	assert.Empty(t, h.m.highlightID, "opening a filtered group uses normal chat navigation")
+}
+
+const (
+	mockBookClub = "120363000000000004@g.us"
+	mockFlat     = "120363000000000005@g.us"
+)
+
+// A new mention of you, or reply to you, joins the filter as soon as it arrives,
+// before the bridge is asked again.
+func TestMentionsAndRepliesToYouJoinTheFilterLive(t *testing.T) {
+	m := readyModel(t, 120, 34)
+	m.sidebar.contacts = []types.Contact{
+		{JID: mockBookClub, Name: "Book Club", IsGroup: true},
+		{JID: mockFlat, Name: "Flat 4B", IsGroup: true},
+		{JID: "family@g.us", Name: "Family", IsGroup: true},
+		{JID: "15550100107@s.whatsapp.net", Name: "Mei"},
+	}
+	m.listOpts.Filter = FilterMentions
+	now := time.Now()
+	next, _ := m.Update(updatesMsg{after: 4, cursor: 9, messages: []types.Message{
+		{ID: "reply", ChatJID: mockBookClub, Text: "Good pick!", QuotedText: "Piranesi?", QuotedOwn: true, Timestamp: now},
+		{ID: "mention", ChatJID: mockFlat, Text: "@You bins tonight?", MentionedMe: true, Timestamp: now},
+		{ID: "theirs", ChatJID: "family@g.us", Text: "Nice", QuotedText: "Count me in!", Timestamp: now},
+		{ID: "mine", ChatJID: "family@g.us", Text: "Thanks", QuotedOwn: true, IsOwn: true, Timestamp: now},
+		{ID: "direct", ChatJID: "15550100107@s.whatsapp.net", Text: "Sure", QuotedOwn: true, Timestamp: now},
+	}})
+	m = next.(Model)
+
+	previews := map[string]string{}
+	for _, c := range m.visibleChats() {
+		previews[displayName(c)] = c.LastMsg
+	}
+	assert.Equal(t, map[string]string{"Book Club": "↪ Good pick!", "Flat 4B": "@You bins tonight?"}, previews,
+		"replies to others, your own messages and direct chats stay out")
+
+	// A redelivered update is not listed twice
+	next, _ = m.Update(updatesMsg{after: 9, cursor: 10, messages: []types.Message{
+		{ID: "mention", ChatJID: mockFlat, Text: "@You bins tonight?", MentionedMe: true, Timestamp: now},
+	}})
+	assert.Len(t, next.(Model).mentions.items, 2)
+}
+
+// The bridge flags a mention just after it stores the message, so the first
+// look at a new group message may miss it: the filter asks the bridge again.
+func TestMentionsFilterAsksAgainWhenAGroupGetsAMessage(t *testing.T) {
+	h := newHarness(t, 120, 34)
+	h.keys("5")
+	require.Len(t, h.m.visibleChats(), 2)
+
+	stored := h.bridge.InjectMessage(mockbridge.Message{ChatJID: mockBookClub, From: "15550100107",
+		Text: "@You what did you think?", MentionedMe: true})
+	unflagged := types.Message{ID: stored.ID, ChatJID: mockBookClub, From: "15550100107",
+		Text: stored.Text, Timestamp: stored.Time}
+	h.send(updatesMsg{after: h.m.updateCursor, cursor: h.m.updateCursor + 1, messages: []types.Message{unflagged}})
+
+	names := chatNames(h.m.visibleChats())
+	assert.Contains(t, names, "Book Club")
+}
+
+func TestMentionsFilterSaysWhenNothingIsForYou(t *testing.T) {
+	m := readyModel(t, 120, 34)
+	m.sidebar.contacts = []types.Contact{{JID: "group@g.us", Name: "Team", IsGroup: true}}
+	m.mentions.items = []types.Message{
+		{ID: "theirs", ChatJID: "group@g.us", Text: "Nice", QuotedText: "Hi", Timestamp: time.Now()},
+	}
+	m.listOpts.Filter = FilterMentions
+	assert.Empty(t, m.visibleChats())
+	assert.Contains(t, ansi.Strip(m.View()), "No mentions or replies yet.")
+}
+
+// 6 lists the chats archived on your phone, and only it does; 7 lists the
+// community groups, which leave 3 (groups) for it.
+func TestArchivedAndCommunitiesHaveKeysSixAndSeven(t *testing.T) {
+	h := newHarness(t, 120, 34)
+	for _, k := range []string{"1", "2", "3", "4", "5", "7"} {
+		h.keys(k)
+		assert.NotContains(t, chatNames(h.m.visibleChats()), "Old Project", "filter %s leaves out archived chats", k)
+	}
+	h.keys("1")
+	assert.Contains(t, chatNames(h.m.visibleChats()), "Riverside Residents")
+	h.keys("3")
+	assert.NotContains(t, chatNames(h.m.visibleChats()), "Riverside Residents", "community groups have their own filter")
+	assert.Contains(t, chatNames(h.m.visibleChats()), "Family")
+
+	h.keys("6")
+	require.Equal(t, FilterArchived, h.m.listOpts.Filter)
+	assert.Equal(t, []string{"Old Project"}, chatNames(h.m.visibleChats()))
+	assert.Contains(t, h.screen(), "filter: archived")
+
+	h.keys("7")
+	require.Equal(t, FilterCommunities, h.m.listOpts.Filter)
+	assert.Equal(t, []string{"Riverside Residents"}, chatNames(h.m.visibleChats()))
+	screen := h.screen()
+	assert.Contains(t, screen, "filter: communities")
+	assert.Contains(t, screen, "community group")
+}
+
+// Searching for an archived chat switches to Archived, the only filter that lists it.
+func TestSearchingForAnArchivedChatSwitchesToArchived(t *testing.T) {
+	h := newHarness(t, 120, 34)
+	h.keys("ctrl+k")
+	h.typeText("old project")
+	h.keys("enter")
+	assert.Equal(t, FilterArchived, h.m.listOpts.Filter)
+	assert.Equal(t, "Old Project", displayName(h.m.contacts[h.m.activeChat]))
+	assert.Equal(t, h.m.activeChat, h.m.selectedJID())
+}
+
+func TestFilterFiveSwitchesBetweenMentionsAndOtherChatFilters(t *testing.T) {
+	h := newHarness(t, 120, 34)
+	h.keys("5")
+	require.Equal(t, FilterMentions, h.m.listOpts.Filter)
+	assert.Contains(t, h.screen(), "filter: mentions")
+
+	h.keys("4")
+	assert.Equal(t, FilterUpdates, h.m.listOpts.Filter)
+	assert.Contains(t, h.screen(), "filter: updates")
+
+	h.keys("5")
+	assert.Equal(t, FilterMentions, h.m.listOpts.Filter)
+	assert.Contains(t, h.screen(), "filter: mentions")
+}
+
+func TestMentionsFilterUsesLatestMentionPerGroup(t *testing.T) {
+	m := readyModel(t, 120, 34)
+	older := time.Date(2026, time.December, 24, 12, 0, 0, 0, time.Local)
+	newer := older.Add(time.Hour)
+	m.sidebar.contacts = []types.Contact{
+		{JID: "group@g.us", Name: "Team", IsGroup: true},
+		{JID: "other@g.us", Name: "Other group", IsGroup: true},
+		{JID: "person@s.whatsapp.net", Name: "Person"},
+	}
+	m.mentions.items = []types.Message{
+		{ID: "old", ChatJID: "group@g.us", Text: "Earlier mention", Timestamp: older, MentionedMe: true},
+		{ID: "new", ChatJID: "group@g.us", Text: "Latest mention", Timestamp: newer, MentionedMe: true},
+		{ID: "own", ChatJID: "other@g.us", Text: "My own mention", Timestamp: newer, MentionedMe: true, IsOwn: true},
+	}
+	m.listOpts.Filter = FilterMentions
+
+	visible := m.visibleChats()
+	require.Len(t, visible, 1)
+	assert.Equal(t, "Team", displayName(visible[0]))
+	assert.Equal(t, "Latest mention", visible[0].LastMsg)
+	assert.True(t, visible[0].LastMessageTime.Equal(newer))
 }
 
 func TestLayoutFitsTheTerminal(t *testing.T) {
