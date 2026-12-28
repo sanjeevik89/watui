@@ -7,14 +7,15 @@ import (
 	"github.com/sanjeevik89/watui/pkg/types"
 )
 
-// ChatFilter limits the chat list to a kind of chat (keys 1-4).
+// ChatFilter limits the chat list to a kind of chat (keys 1-5).
 type ChatFilter int
 
 const (
-	FilterAll     ChatFilter = iota // every chat except updates
-	FilterDirect                    // direct chats with people
-	FilterGroups                    // groups
-	FilterUpdates                   // status updates, channels and business accounts
+	FilterAll      ChatFilter = iota // every chat except updates
+	FilterDirect                     // direct chats with people
+	FilterGroups                     // groups
+	FilterUpdates                    // status updates, channels and business accounts
+	FilterMentions                   // groups with messages that mention you
 )
 
 func (f ChatFilter) String() string {
@@ -25,13 +26,17 @@ func (f ChatFilter) String() string {
 		return "Groups"
 	case FilterUpdates:
 		return "Updates"
+	case FilterMentions:
+		return "Mentions"
 	default:
 		return "All"
 	}
 }
 
 // filterKeys maps the number keys to the chat filters.
-var filterKeys = map[string]ChatFilter{"1": FilterAll, "2": FilterDirect, "3": FilterGroups, "4": FilterUpdates}
+var filterKeys = map[string]ChatFilter{
+	"1": FilterAll, "2": FilterDirect, "3": FilterGroups, "4": FilterUpdates, "5": FilterMentions,
+}
 
 // statusChatJID is the chat WhatsApp delivers status updates in. Each message
 // in it is someone's status; none of them is a conversation with you.
@@ -168,6 +173,10 @@ func FilterSortChats(contacts []types.Contact, opts ChatListOptions) []types.Con
 			}
 		case FilterUpdates:
 			if !updates {
+				continue
+			}
+		case FilterMentions:
+			if !c.IsGroup || updates {
 				continue
 			}
 		}

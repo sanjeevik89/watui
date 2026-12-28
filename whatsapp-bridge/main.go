@@ -556,6 +556,11 @@ func handleMessage(client *whatsmeow.Client, messageStore *MessageStore, msg *ev
 		logger.Warnf("Failed to store message: %v", err)
 	} else {
 		messageStore.SetMessageExtras(msg.Info.ID, chatJID, extractQuote(msg.Message), msg.Info.Sender.ToNonAD().String(), pushName)
+		mentions := extractMentions(msg.Message, messageStore.names)
+		mentions.Me = mentions.Me && !msg.Info.IsFromMe
+		if err := messageStore.SetMessageMentions(msg.Info.ID, chatJID, mentions); err != nil {
+			logger.Warnf("Failed to store mention metadata: %v", err)
+		}
 		messageStore.SetDirectPath(msg.Info.ID, chatJID, extractDirectPath(msg.Message))
 		if msg.Info.IsFromMe {
 			// Sending from another device means the chat has been read there
@@ -642,6 +647,7 @@ type MessageInfo struct {
 	QuotedSenderJID  string `json:"quoted_sender_jid,omitempty"`
 	QuotedSenderName string `json:"quoted_sender_name,omitempty"`
 	QuotedFromMe     bool   `json:"quoted_from_me,omitempty"`
+	MentionedMe      bool   `json:"mentioned_me,omitempty"`
 }
 
 // MessagesListResponse represents the response for the messages list API
@@ -789,7 +795,14 @@ func startRESTServer(ln net.Listener, listenAddr string, client *whatsmeow.Clien
 		}
 
 		// Get messages from the database (oldest first, with IDs and media info)
-		messages, err := messageStore.ListMessages(chatJID, limit)
+		messageID := r.URL.Query().Get("message_id")
+		var messages []MessageInfo
+		var err error
+		if messageID != "" {
+			messages, err = messageStore.ListMessagesAround(chatJID, messageID, limit)
+		} else {
+			messages, err = messageStore.ListMessages(chatJID, limit)
+		}
 		if err != nil {
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusInternalServerError)
@@ -1153,23 +1166,23 @@ func handleHistorySync(client *whatsmeow.Client, messageStore *MessageStore, his
 					continue
 				}
 
-				// Extract text content
-				var content string
-				if msg.Message.Message != nil {
-					if conv := msg.Message.Message.GetConversation(); conv != "" {
-						content = conv
-					} else if ext := msg.Message.Message.GetExtendedTextMessage(); ext != nil {
-						content = ext.GetText()
-					}
+				// Live messages arrive unwrapped; synced ones keep their wrapper, such
+				// as the ephemeral one every message in a disappearing chat has
+				raw := msg.Message.Message
+				if raw != nil {
+					raw = events.UnwrapMessage(raw)
 				}
+
+				// Extract text content
+				content := extractTextContent(raw)
 
 				// Extract media info
 				var mediaType, filename, url string
 				var mediaKey, fileSHA256, fileEncSHA256 []byte
 				var fileLength uint64
 
-				if msg.Message.Message != nil {
-					mediaType, filename, url, mediaKey, fileSHA256, fileEncSHA256, fileLength = extractMediaInfo(msg.Message.Message)
+				if raw != nil {
+					mediaType, filename, url, mediaKey, fileSHA256, fileEncSHA256, fileLength = extractMediaInfo(raw)
 				}
 
 				// Log the message content for debugging
@@ -1247,8 +1260,13 @@ func handleHistorySync(client *whatsmeow.Client, messageStore *MessageStore, his
 					if !isFromMe {
 						pushName = cleanName(msg.Message.GetPushName())
 					}
-					messageStore.SetMessageExtras(msgID, chatJID, extractQuote(msg.Message.Message), senderJID, pushName)
-					messageStore.SetDirectPath(msgID, chatJID, extractDirectPath(msg.Message.Message))
+					messageStore.SetMessageExtras(msgID, chatJID, extractQuote(raw), senderJID, pushName)
+					mentions := extractMentions(raw, messageStore.names)
+					mentions.Me = mentions.Me && !isFromMe
+					if mentionErr := messageStore.SetMessageMentions(msgID, chatJID, mentions); mentionErr != nil {
+						logger.Warnf("Failed to store history mention metadata: %v", mentionErr)
+					}
+					messageStore.SetDirectPath(msgID, chatJID, extractDirectPath(raw))
 					// Log successful message storage
 					if mediaType != "" {
 						logger.Infof("Stored message: [%s] %s -> %s: [%s: %s] %s",

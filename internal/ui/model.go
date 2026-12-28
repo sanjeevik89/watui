@@ -43,9 +43,22 @@ type errorMsg struct {
 	context string
 }
 
+type mentionsLoadedMsg struct {
+	items []types.Message
+	err   error
+}
+
 type messageSentMsg struct {
 	msgID string
 	jid   string
+}
+
+func (m Model) loadMentionsCmd() tea.Cmd {
+	client := m.waClient
+	return func() tea.Msg {
+		items, err := client.GetMentions(500)
+		return mentionsLoadedMsg{items: items, err: err}
+	}
 }
 
 type waEventMsg struct {
@@ -130,6 +143,11 @@ type themePickerState struct {
 	selected int
 }
 
+type mentionsState struct {
+	loading bool
+	items   []types.Message
+}
+
 // Model is the main TUI model
 type Model struct {
 	// WhatsApp client
@@ -173,7 +191,7 @@ type Model struct {
 	now   time.Time
 	nowFn func() time.Time
 
-	// Chat list view: filter (1-4), unread-only (u), sort (o)
+	// Chat list view: filters (1-5), unread-only (u), sort (o)
 	listOpts ChatListOptions
 
 	// Conversation state
@@ -190,8 +208,9 @@ type Model struct {
 	downloadDir  string
 
 	// Modals
-	finder finderState
-	picker themePickerState
+	finder   finderState
+	picker   themePickerState
+	mentions mentionsState
 
 	// Theme and persisted settings
 	themeID      string
@@ -738,6 +757,16 @@ func (m Model) update(msg tea.Msg) (Model, tea.Cmd) {
 		m.lastDownload = msg.path
 		m.flash = "✓ Saved " + msg.path + " — Ctrl+O to open"
 		return m, nil
+
+	case mentionsLoadedMsg:
+		m.mentions.loading = false
+		if msg.err != nil {
+			m.flash = "✗ Could not load mentions: " + msg.err.Error()
+			return m, nil
+		}
+		m.mentions.items = msg.items
+		m.reselect(m.activeChat)
+		return m, nil
 	}
 
 	return m, nil
@@ -757,7 +786,11 @@ func (m Model) handleUpdates(msg updatesMsg) (Model, tea.Cmd) {
 		// A mute or unmute on the phone sends no message: pick it up anyway
 		if m.live && time.Since(m.chatsAsked) >= chatsRefresh {
 			m.chatsAsked = time.Now()
-			return m, tea.Batch(next, m.loadChatsCmd())
+			cmds := []tea.Cmd{next, m.loadChatsCmd()}
+			if m.listOpts.Filter == FilterMentions {
+				cmds = append(cmds, m.loadMentionsCmd())
+			}
+			return m, tea.Batch(cmds...)
 		}
 		return m, next
 	}
@@ -765,11 +798,23 @@ func (m Model) handleUpdates(msg updatesMsg) (Model, tea.Cmd) {
 	m.chatsAsked = time.Now()
 	cmds := []tea.Cmd{next, m.loadChatsCmd()}
 	activeTouched, activeIncoming, toNotify := splitUpdates(msg.messages, m.activeChat, time.Now())
+	groupIncoming := false
 	for _, um := range msg.messages {
 		if !SameChat(um.ChatJID, m.activeChat) {
 			// Cached history for other chats is stale; it reloads when opened
 			delete(m.messages, um.ChatJID)
 		}
+		if !um.IsOwn && strings.HasSuffix(um.ChatJID, "@g.us") {
+			groupIncoming = true
+		}
+		if mentionsYou(um) && !m.hasMention(um) {
+			m.mentions.items = append([]types.Message{um}, m.mentions.items...)
+		}
+	}
+	if groupIncoming && m.listOpts.Filter == FilterMentions {
+		// The bridge flags a mention, and names a quote's author, just after it
+		// stores the message: ask again rather than trust this first look
+		cmds = append(cmds, m.loadMentionsCmd())
 	}
 	if activeTouched {
 		cmds = append(cmds, m.loadMessagesCmd(m.activeChat))
@@ -873,7 +918,6 @@ func (m Model) handleKeyPress(msg tea.KeyMsg) (Model, tea.Cmd) {
 	if m.finder.open {
 		return m.handleFinderKey(msg)
 	}
-
 	switch {
 	case key == "ctrl+k":
 		return m.openFinder(), nil
@@ -973,9 +1017,13 @@ func (m Model) handleNormalKey(key string) (Model, tea.Cmd) {
 			return m, m.selectContact()
 		}
 
-	case "1", "2", "3", "4":
+	case "1", "2", "3", "4", "5":
 		m.listOpts.Filter = filterKeys[key]
 		m.reselect(m.activeChat)
+		if key == "5" {
+			m.mentions.loading = true
+			return m, m.loadMentionsCmd()
+		}
 
 	case "u":
 		m.listOpts.UnreadOnly = !m.listOpts.UnreadOnly
@@ -992,6 +1040,10 @@ func (m Model) handleNormalKey(key string) (Model, tea.Cmd) {
 		}
 		m.flash = "↻ Reloading chats..."
 		cmds := []tea.Cmd{m.loadChatsCmd()}
+		if m.listOpts.Filter == FilterMentions {
+			m.mentions.loading = true
+			cmds = append(cmds, m.loadMentionsCmd())
+		}
 		if m.activeChat != "" {
 			cmds = append(cmds, m.loadMessagesCmd(m.activeChat))
 		}
@@ -1057,7 +1109,50 @@ func (m Model) handleNormalKey(key string) (Model, tea.Cmd) {
 
 // visibleChats is the chat list after the current filter, unread toggle and sort.
 func (m Model) visibleChats() []types.Contact {
-	return FilterSortChats(m.sidebar.contacts, m.listOpts)
+	contacts := m.sidebar.contacts
+	if m.listOpts.Filter == FilterMentions {
+		latest := make(map[string]types.Message)
+		for _, msg := range m.mentions.items {
+			if !mentionsYou(msg) {
+				continue
+			}
+			current, ok := latest[msg.ChatJID]
+			if !ok || msg.Timestamp.After(current.Timestamp) {
+				latest[msg.ChatJID] = msg
+			}
+		}
+		contacts = make([]types.Contact, 0, len(latest))
+		for _, c := range m.sidebar.contacts {
+			msg, ok := latest[c.JID]
+			if !ok || !c.IsGroup || inUpdatesList(c) {
+				continue
+			}
+			c.LastMsg = MessageBody(msg)
+			if !msg.MentionedMe {
+				c.LastMsg = "↪ " + c.LastMsg // a reply to your message
+			}
+			c.LastMessageTime = msg.Timestamp
+			contacts = append(contacts, c)
+		}
+	}
+	return FilterSortChats(contacts, m.listOpts)
+}
+
+// hasMention reports whether msg is already in the Mentions filter's list.
+func (m Model) hasMention(msg types.Message) bool {
+	for _, item := range m.mentions.items {
+		if item.ID == msg.ID && item.ChatJID == msg.ChatJID {
+			return true
+		}
+	}
+	return false
+}
+
+// mentionsYou reports whether a message puts its group in the Mentions filter,
+// like the @ WhatsApp shows on a group: someone else's message there that
+// @mentions you or everyone, or replies to one of yours.
+func mentionsYou(msg types.Message) bool {
+	return !msg.IsOwn && strings.HasSuffix(msg.ChatJID, "@g.us") && (msg.MentionedMe || msg.QuotedOwn)
 }
 
 // selectedJID is the JID of the highlighted chat in the sidebar, or "".
@@ -1525,19 +1620,7 @@ func (m Model) handleFinderKey(msg tea.KeyMsg) (Model, tea.Cmd) {
 
 // jumpTo opens a finder result: a chat, or a message in the open chat.
 func (m *Model) jumpTo(item finderItem) tea.Cmd {
-	if indexOfJID(m.visibleChats(), item.chatJID) == -1 {
-		// Make the chat selectable again; "all" leaves out updates
-		m.listOpts.Filter = FilterAll
-		c, ok := m.contacts[item.chatJID]
-		if !ok {
-			c = types.Contact{JID: item.chatJID}
-		}
-		if inUpdatesList(c) {
-			m.listOpts.Filter = FilterUpdates
-		}
-		m.listOpts.UnreadOnly = false
-	}
-	m.reselect(item.chatJID)
+	m.selectChatForJID(item.chatJID)
 	cmd := m.openChat(item.chatJID)
 	if item.kind == finderMessage {
 		m.highlightID = item.msgID
@@ -1545,6 +1628,21 @@ func (m *Model) jumpTo(item finderItem) tea.Cmd {
 		m.followBottom = false
 	}
 	return cmd
+}
+
+func (m *Model) selectChatForJID(jid string) {
+	if indexOfJID(m.visibleChats(), jid) == -1 {
+		m.listOpts.Filter = FilterAll
+		c, ok := m.contacts[jid]
+		if !ok {
+			c = types.Contact{JID: jid}
+		}
+		if inUpdatesList(c) {
+			m.listOpts.Filter = FilterUpdates
+		}
+		m.listOpts.UnreadOnly = false
+	}
+	m.reselect(jid)
 }
 
 // ---- theme picker ----

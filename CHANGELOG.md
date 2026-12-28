@@ -4,6 +4,18 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Added - a Mentions filter on `5` (#22)
+
+- `5` lists the groups and communities with messages for you, like the @ WhatsApp shows on a
+  group: messages that @mention you or everyone (`@all`), and replies to your messages, which
+  are marked `↪`. Each group's preview is the latest of them; Enter opens the group as usual.
+- Mentions read as names (`@Priya Raman`, `@You`) instead of the numbers WhatsApp writes into
+  the text, in messages, previews and notifications.
+- Bridge: `GET /api/mentions` lists those messages (newest first, inside the retention window),
+  and messages carry `mentioned_me`. The bridge records whom each message mentions; mentions it
+  stored before it did are found by your number in their text. Messages in disappearing chats
+  are no longer dropped from history sync.
+
 ### Changed - business accounts are listed under Updates (#19)
 
 - Chats with WhatsApp Business accounts (shops, banks, delivery services) moved from `1` (all)

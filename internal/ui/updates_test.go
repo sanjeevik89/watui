@@ -40,15 +40,18 @@ func TestUpdatesHaveTheirOwnFilter(t *testing.T) {
 		{JID: "120363000000000098@newsletter"},
 	}
 	for filter, want := range map[ChatFilter][]string{
-		FilterAll:     {"Ann", "Team"},
-		FilterDirect:  {"Ann"},
-		FilterGroups:  {"Team"},
-		FilterUpdates: {"Status", "Terminal Tips", unnamedChannel},
+		FilterAll:      {"Ann", "Team"},
+		FilterDirect:   {"Ann"},
+		FilterGroups:   {"Team"},
+		FilterUpdates:  {"Status", "Terminal Tips", unnamedChannel},
+		FilterMentions: {"Team"},
 	} {
 		assert.Equal(t, want, chatNames(FilterSortChats(contacts, ChatListOptions{Filter: filter})), filter.String())
 	}
 	assert.Equal(t, FilterUpdates, filterKeys["4"])
 	assert.Equal(t, "Updates", FilterUpdates.String())
+	assert.Equal(t, FilterMentions, filterKeys["5"])
+	assert.Equal(t, "Mentions", FilterMentions.String())
 
 	status := contacts[2]
 	assert.Equal(t, "status", kindTag(status))
