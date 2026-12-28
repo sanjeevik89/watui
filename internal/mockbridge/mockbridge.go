@@ -98,6 +98,7 @@ type Server struct {
 	nextID int
 	reads  []string
 	sends  []SendRecord
+	files  []SendFileRecord
 	rng    *rand.Rand
 }
 
@@ -265,6 +266,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/mentions", s.handleMentions)
 	mux.HandleFunc("/api/updates", s.handleUpdates)
 	mux.HandleFunc("/api/send", s.handleSend)
+	mux.HandleFunc("/api/send-file", s.handleSendFile)
 	mux.HandleFunc("/api/read", s.handleRead)
 	mux.HandleFunc("/api/download", s.handleDownload)
 	return mux

@@ -445,6 +445,15 @@ func snippet(s string, n int) string {
 
 // replyContext looks up a stored message and builds the ContextInfo that quotes it.
 func replyContext(client *whatsmeow.Client, store *MessageStore, chat types.JID, replyToID string) (*waProto.ContextInfo, string, error) {
+	own := types.EmptyJID
+	if client.Store.ID != nil {
+		own = *client.Store.ID
+	}
+	return replyContextFor(own, store, chat, replyToID)
+}
+
+// replyContextFor is replyContext for your own JID own (empty when unknown).
+func replyContextFor(own types.JID, store *MessageStore, chat types.JID, replyToID string) (*waProto.ContextInfo, string, error) {
 	var sender, senderJID, content, mediaType string
 	var isFromMe bool
 	err := store.db.QueryRow(`
@@ -458,8 +467,8 @@ func replyContext(client *whatsmeow.Client, store *MessageStore, chat types.JID,
 	participant := senderJID
 	switch {
 	case participant != "":
-	case isFromMe && client.Store.ID != nil:
-		participant = client.Store.ID.ToNonAD().String()
+	case isFromMe && !own.IsEmpty():
+		participant = own.ToNonAD().String()
 	case chat.Server != types.GroupServer:
 		participant = chat.ToNonAD().String()
 	case strings.Contains(sender, "@"):

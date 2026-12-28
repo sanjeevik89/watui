@@ -9,6 +9,8 @@ import (
 // Settings are user preferences persisted between runs in ~/.watui/settings.json.
 type Settings struct {
 	Theme string `json:"theme,omitempty"`
+	// AttachDir is the folder you last attached a file from (a).
+	AttachDir string `json:"attach_dir,omitempty"`
 }
 
 // DefaultSettingsPath returns ~/.watui/settings.json.

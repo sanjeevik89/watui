@@ -128,10 +128,14 @@ func exposureWarning(addr string) string {
 //     non-loopback address was chosen, since other machines may use any name;
 //   - any Origin header, which browsers send on cross-site requests;
 //   - a request with a body (anything but GET and HEAD) that isn't JSON, since a
-//     page can POST text or a form to another site without asking first.
+//     page can POST text or a form to another site without asking first. The one
+//     exception is /api/send-file, whose body is the file itself
+//     (application/octet-stream): that type isn't one a page may send cross-site
+//     without asking first, and its asking (a preflight OPTIONS with an Origin)
+//     is refused above.
 //
 // WaTUI's own requests pass: they name the bridge by 127.0.0.1 or localhost,
-// never carry an Origin, and send JSON.
+// never carry an Origin, and send JSON, or a file's bytes to /api/send-file.
 type requestGuard struct {
 	next      http.Handler
 	checkHost bool
@@ -163,7 +167,11 @@ func (g *requestGuard) refuse(r *http.Request) string {
 	}
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
-		if err != nil || mediaType != "application/json" {
+		if r.URL.Path == sendFilePath {
+			if err != nil || mediaType != "application/octet-stream" {
+				return "the body must be the file's bytes (Content-Type: application/octet-stream)"
+			}
+		} else if err != nil || mediaType != "application/json" {
 			return "the body must be JSON (Content-Type: application/json)"
 		}
 	}

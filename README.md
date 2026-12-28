@@ -19,6 +19,7 @@ A high-fidelity, cross-platform Terminal User Interface (TUI) for WhatsApp, opti
 - **Quoted replies**: `↑`/`↓` while typing (or `K`/`J` while browsing) pick a message, then send to reply to it
 - **Per-chat drafts**: unsent text is kept when you switch chats
 - **Media**: photos, videos, voice notes and documents appear as cards in the chat; `d` downloads to `~/Downloads/watui/`, `Ctrl+O` opens the file
+- **Send photos, videos and files** (`a`): type, paste or drop a file's path (the folder is listed as you type, `Tab` completes), add a caption, and it goes as a photo, video, voice note, audio file or document; `Tab` sends a photo, video or audio file as a document instead, uncompressed. It shows as `[uploading…]` until WhatsApp has it
 - **Colour palettes** (`t`): wa-tui's Ocean (default), Matrix, Amber, Nord and Paper (light), plus Midnight and WhatsApp dark, saved to `~/.watui/settings.json`
 - **Read receipts**: opening a chat to type marks it read (direct chats; can be turned off on the bridge)
 
@@ -104,6 +105,7 @@ WaTUI now uses a **separation of concerns** architecture:
 | `/api/auth` | GET | Check authentication status |
 | `/api/mentions` | GET | List incoming group messages that mention or reply to you |
 | `/api/send` | POST | Send message (optional `reply_to_id` quotes a message) |
+| `/api/send-file` | POST | Send a photo, video, audio file or document: the body is the file's bytes |
 | `/api/download` | POST | Download media |
 | `/api/updates` | GET | Messages stored after `?after=<cursor>` (live updates) |
 | `/api/read` | POST | Clear a chat's unread count and send read receipts |
@@ -145,6 +147,19 @@ announcements and linked groups), listed under `7`. The bridge learns which grou
 with one request for all the groups you are in, made in the background when the chat list has
 groups it hasn't classified, and at most once a minute. Both fields are optional: with an older
 bridge, nothing is archived and every group is under `3`.
+
+**Sending files.** `POST /api/send-file?recipient=<jid or number>&filename=<name>` takes the file's
+bytes as the body, with `Content-Type: application/octet-stream` and a `Content-Length` (up to
+WhatsApp's 2 GB); `caption`, `reply_to_id` and `as=document` are optional. The bridge sends the
+file the way WhatsApp would from its name: `.jpg`, `.jpeg`, `.png`, `.gif` and `.webp` as photos
+(with their size and a thumbnail), `.mp4` as a video, `.ogg` / `.opus` (Ogg Opus) as a voice note
+with its length and waveform, `.mp3`, `.m4a` and `.aac` as audio files, and anything else as a
+document; `as=document` sends any of them as a document. Large files stream through a temporary
+file in `store/uploads/`, which is removed after the upload. It answers with the new message's
+`id` and `timestamp`, and stores the message like one sent from your phone, so it can be
+downloaded again. Status updates, channels and broadcast lists are refused (403), as for text.
+Because the file travels in the request, this works wherever the bridge runs. An older bridge
+answers 404 or "the body must be JSON", and WaTUI says to update watbridge.
 
 ## 🚀 Quick Start
 
@@ -264,6 +279,7 @@ letters, `Space`, `Enter`, `Esc`, `Tab`, the arrows and `Ctrl`+letter. Nothing n
 | `K` / `J` | Pick an older / newer message to reply to |
 | `d` | Download media from the picked message, or the latest media message |
 | `Ctrl+O` | Open the downloaded file |
+| `a` | Attach a photo, video or file to the open chat (replying to the picked message, if any) |
 | `Esc` | Clear the picked message |
 | `/` or `Ctrl+K` | Fuzzy finder (chats and messages) |
 | `t` | Colour theme picker (`↑↓` preview, `Enter` save, `Esc` cancel) |
@@ -277,6 +293,7 @@ letters, `Space`, `Enter`, `Esc`, `Tab`, the arrows and `Ctrl`+letter. Nothing n
 | `↑` / `↓` or `k` / `j` | Pick an older / newer message (starts at the newest) |
 | `d` | Download the picked message's media, even when it isn't the newest in the chat |
 | `Tab` / `Enter` | Reply to the picked message |
+| `a` | Reply to the picked message with a photo, video or file |
 | `←` | Back to the chat list, keeping the pick |
 | `Esc` | Back to the chat list, clearing the pick |
 
@@ -292,6 +309,20 @@ Everything else works as when browsing (`Space` / `b`, `Ctrl+O`, `/`, `q`, ...).
 | `Ctrl+K` | Fuzzy finder |
 | `Ctrl+O` | Open the downloaded file |
 | `Ctrl+C` | Quit |
+
+**Attaching** (after `a`)
+
+| Key | Action |
+|-----|--------|
+| typing, pasting or dropping a path | List the folder, keeping the names that match (`~` is your home folder) |
+| `↑` / `↓` | Move through the list |
+| `Tab` | Complete the highlighted name |
+| `Enter` | Open the highlighted folder, or choose the file, then send it with its caption |
+| `Tab` (at the caption) | Send a photo, video or audio file as a document instead, or back |
+| `Esc` | Back to choosing the file, then close |
+
+The box starts in the folder you last sent from. Videos over 64 MB, the lowest video limit
+WhatsApp's help gives for chats, start as documents; `Tab` sends one as a video after all.
 
 **Optional keys.** If your keyboard has them, these also work: `F2` (theme picker), `PgUp` / `PgDn` (page),
 `Home` / `End` (oldest / newest), and `Ctrl+↑/↓` or `Alt+↑/↓` (pick a message, also while writing). They are only
@@ -326,7 +357,7 @@ watui/
 3. **Selection**: User selects contact via `j`/`k` navigation
 4. **Message Load**: WaTUI calls `GET /api/messages?chat_jid={jid}`
 5. **Composition**: User types in input area
-6. **Send**: WaTUI calls `POST /api/send` to bridge
+6. **Send**: WaTUI calls `POST /api/send` to bridge, or `POST /api/send-file` with the file's bytes
 7. **Confirmation**: Bridge handles WhatsApp transmission
 
 ### Pagination
@@ -365,9 +396,12 @@ It also refuses (403) requests that a web page open in your browser could make:
 - a `Host` other than 127.0.0.1, localhost or ::1 (what a page on a domain that points at
   127.0.0.1 would send);
 - any `Origin` header, which browsers add to cross-site requests;
-- a POST whose `Content-Type` isn't `application/json`.
+- a POST whose `Content-Type` isn't `application/json`, or for `/api/send-file`
+  `application/octet-stream` (a browser asks first before sending either across sites).
 
-WaTUI's requests pass. With `curl`, add `-H 'Content-Type: application/json'` to POSTs.
+WaTUI's requests pass. With `curl`, add `-H 'Content-Type: application/json'` to POSTs, or send a
+file with `curl --data-binary @beach.jpg -H 'Content-Type: application/octet-stream'
+'http://127.0.0.1:8080/api/send-file?recipient=15550100101&filename=beach.jpg'`.
 
 To use WaTUI on another machine, prefer an SSH tunnel and leave the bridge on 127.0.0.1:
 `ssh -L 8080:127.0.0.1:8080 bridge-host` on the WaTUI machine. To listen on the network instead,
@@ -411,6 +445,17 @@ update whatsmeow (`cd whatsapp-bridge && go get go.mau.fi/whatsmeow@latest`) and
 3. Type your message
 4. Press `Enter` to send
 5. Message appears in conversation
+
+### Example: Sending a Photo or File
+
+1. Open the chat and press `a`
+2. Type the file's path (`~/Pictures/beach.jpg`), or paste it, or drop the file on the terminal;
+   `Tab` completes names and `Enter` opens folders
+3. Press `Enter` on the file, type a caption (or don't), and press `Enter` to send
+
+On a Chromebook, Linux apps see the Files app's "My files" at `/mnt/chromeos/MyFiles/` once you
+share the folder with Linux (right-click it in Files → "Share with Linux"), e.g.
+`/mnt/chromeos/MyFiles/Downloads/scan.pdf`.
 
 ### Example 3: Authentication
 
@@ -467,7 +512,7 @@ CGO_ENABLED=0 go build -gcflags="all=-N -l" -o watui ./cmd/watui
 - The bridge keeps and serves only the last two hours of messages, so search and replies cover that window
 - Typing indicators and presence are not shown yet
 - Read receipts are sent for direct chats only (group receipts need each sender's full JID)
-- Media sent from WaTUI itself is not supported yet (download only)
+- Files can't be sent to broadcast lists, and a file that fails to send is shown as `[not sent]` only until the chat reloads
 - Status updates in beta
 - Voice/video calls not supported
 

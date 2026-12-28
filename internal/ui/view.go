@@ -562,7 +562,12 @@ func (m Model) bodySegs(msg types.Message) []seg {
 		}
 		out = append(out, seg{" (re: " + q + ")", st.text})
 	}
-	if msg.MediaType != "" {
+	switch {
+	case msg.Uploading:
+		out = append(out, seg{" [uploading…]", st.dim})
+	case msg.SendError != "":
+		out = append(out, seg{" [not sent]", st.err})
+	case msg.MediaType != "":
 		if m.mediaPaths[msg.ID] != "" {
 			out = append(out, seg{" [saved · Ctrl+O to open]", st.text})
 		} else {
@@ -589,8 +594,8 @@ func (m Model) headSegs(msg types.Message) []seg {
 
 // ackSegs are the delivery ticks after your own messages.
 func ackSegs(msg types.Message) []seg {
-	if !msg.IsOwn {
-		return nil
+	if !msg.IsOwn || msg.Uploading || msg.SendError != "" {
+		return nil // the body says it's uploading or wasn't sent
 	}
 	if msg.Delivered {
 		return []seg{{" ✓✓", st.dim}}
@@ -654,6 +659,8 @@ func (m Model) View() string {
 			middle = overlay(middle, m.renderHelp(d), d.width, d.middleH)
 		case m.finder.open:
 			middle = overlay(middle, m.renderFinder(d), d.width, d.middleH)
+		case m.attach.open:
+			middle = overlay(middle, m.renderAttach(d), d.width, d.middleH)
 		}
 	}
 
@@ -742,6 +749,10 @@ func (m Model) modeText() string {
 		return "HELP · Keyboard shortcuts"
 	case m.finder.open:
 		return "SEARCH · Fuzzy finder"
+	case m.attach.open && m.attach.stage == attachCaption:
+		return "ATTACH · Add a caption"
+	case m.attach.open:
+		return "ATTACH · Choose a file"
 	case m.picker.open:
 		return "SETTINGS · Colour palette"
 	case m.mode == "input":
@@ -782,6 +793,14 @@ func (m Model) keyHints() []keyHint {
 		return []keyHint{{"Esc", "close"}}
 	case m.finder.open:
 		return []keyHint{{"Enter", "open"}, {"↑↓", "move"}, {"Esc", "close"}, {"Ctrl+K", "toggle finder"}}
+	case m.attach.open && m.attach.stage == attachCaption:
+		if m.attach.file.kind == "document" {
+			return []keyHint{{"Enter", "Send"}, {"Esc", "Back"}}
+		}
+		label := attachKindLabel(m.attach.file.kind) // "photo", "voice note"...
+		return []keyHint{{"Enter", "Send"}, {"Tab", strings.ToUpper(label[:1]) + label[1:] + " / document"}, {"Esc", "Back"}}
+	case m.attach.open:
+		return []keyHint{{"Enter", "Choose"}, {"Tab", "Complete"}, {"↑↓", "Move"}, {"Esc", "Close"}}
 	case m.picker.open:
 		return []keyHint{{"Enter", "apply palette"}, {"↑↓", "preview"}, {"Esc", "back"}}
 	case m.mode == "input":
@@ -790,13 +809,17 @@ func (m Model) keyHints() []keyHint {
 	case m.activeChat != "" && m.previewFocus:
 		hints := []keyHint{{"←", "Chats"}, {"↑↓", "Messages"}, {"d", "Download"}, {"?", "Help"}}
 		if readOnlyNote(m.activeChat) == "" {
-			hints = append(hints, keyHint{"Tab", "Reply"})
+			hints = append(hints, keyHint{"Tab", "Reply"}, keyHint{"a", "Attach"})
 		}
 		return append(hints, keyHint{"Space/b", "Scroll"}, keyHint{"Ctrl+O", "Open"}, keyHint{"Esc", "Back"},
 			keyHint{"/", "Search"}, keyHint{"q", "Quit"})
 	case m.activeChat != "":
-		return []keyHint{{"Tab", "Write"}, {"↑↓", "Chats"}, {"Space/b", "Scroll"}, {"?", "Help"},
-			{"→", "Messages"}, {"K/J", "Quote"}, {"d", "Download"}, {"/", "Search"}, {"5", "Mentions"}, {"t", "Colours"}, {"q", "Quit"}}
+		hints := []keyHint{{"Tab", "Write"}, {"↑↓", "Chats"}, {"Space/b", "Scroll"}, {"?", "Help"},
+			{"→", "Messages"}, {"K/J", "Quote"}, {"d", "Download"}}
+		if readOnlyNote(m.activeChat) == "" {
+			hints = append(hints, keyHint{"a", "Attach"})
+		}
+		return append(hints, keyHint{"/", "Search"}, keyHint{"5", "Mentions"}, keyHint{"t", "Colours"}, keyHint{"q", "Quit"})
 	}
 	return []keyHint{{"↑↓", "Move"}, {"Enter", "Open"}, {"/", "Search"}, {"t", "Theme"}, {"?", "Help"},
 		{"1-7", "views"}, {"u", "Unread"}}
@@ -1224,7 +1247,8 @@ var helpSections = []struct {
 	{"Conversation", []keyHint{{"tab  enter", "write a message"}, {"→ then ↑ ↓", "pick a message (← back)"},
 		{"space / b", "page down / up"},
 		{"ctrl+d / u", "half page down / up"}, {"g / G", "oldest / newest"},
-		{"K / J", "choose what to reply to"}, {"d", "download media"}, {"ctrl+o", "open the download"}}},
+		{"K / J", "choose what to reply to"}, {"d", "download media"}, {"a", "attach a photo or file"},
+		{"ctrl+o", "open the download"}}},
 	{"General", []keyHint{{"/", "search"}, {"5", "mentions"}, {"t", "theme"}, {"?", "this help"}, {"q", "quit"},
 		{"ctrl+c", "quit, anytime"}}},
 	{"Writing", []keyHint{{"enter", "send"}, {"↑ / ↓", "choose what to reply to"},
