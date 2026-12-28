@@ -12,7 +12,7 @@ A high-fidelity, cross-platform Terminal User Interface (TUI) for WhatsApp, opti
 
 - **Fuzzy finder** (`Ctrl+K` or `/`): search every chat plus the messages of the open chat; all words must match, in any order
 - **Chat list views**: `1`/`2`/`3`/`4`/`5` all / direct / groups / updates / mentions, `u` unread only, `o` sort (recent → unread first → A–Z)
-- **Mentions filter** (`5`): show groups and communities that @mention you, with the latest mention as each chat's preview
+- **Mentions filter** (`5`): show groups and communities with messages for you, like the @ on WhatsApp: ones that @mention you or everyone (`@all`), and replies to your messages (shown with `↪`). Each chat's preview is the latest of them; mentions read as names (`@Priya Raman`, `@You`) instead of numbers
 - **Live updates**: new messages appear without restarting; unread badges and a total in the status bar
 - **Notifications**: a sound and a desktop notification for new messages in chats you are not viewing (macOS, Linux, Windows); chats muted on your phone stay quiet and are marked `[muted]`
 - **Quoted replies**: `↑`/`↓` while typing (or `K`/`J` while browsing) pick a message, then send to reply to it
@@ -101,7 +101,7 @@ WaTUI now uses a **separation of concerns** architecture:
 | `/api/chats` | GET | List all contacts/chats |
 | `/api/messages` | GET | Get message history for a chat |
 | `/api/auth` | GET | Check authentication status |
-| `/api/mentions` | GET | List incoming group messages that mention you |
+| `/api/mentions` | GET | List incoming group messages that mention or reply to you |
 | `/api/send` | POST | Send message (optional `reply_to_id` quotes a message) |
 | `/api/download` | POST | Download media |
 | `/api/updates` | GET | Messages stored after `?after=<cursor>` (live updates) |
@@ -110,8 +110,10 @@ WaTUI now uses a **separation of concerns** architecture:
 `/api/chats` returns chats newest first with `last_message`, `last_message_time` and
 `unread_count`; `/api/messages` returns message `id`, `media_type`, `filename`, `quoted_text` and
 `mentioned_me`, oldest first. It accepts `message_id` to load context around an older message.
-`/api/mentions` returns incoming group messages that mention your account, newest first.
-A reply also says who wrote the message it quotes: `quoted_from_me`,
+`/api/mentions` returns, newest first and inside the retention window, incoming group messages
+that @mention you or everyone (`mentioned_me`) or reply to one of your messages (`quoted_from_me`).
+Mentions in message text are written as names (`@Priya Raman`, `@You`), not the numbers WhatsApp
+sends. A reply also says who wrote the message it quotes: `quoted_from_me`,
 or `quoted_sender_jid` and `quoted_sender_name` (named like senders, below). Rebuild the bridge
 after upgrading WaTUI — the TUI needs these fields and endpoints. The bridge migrates its
 existing `store/messages.db` automatically.

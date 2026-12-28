@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"strings"
 	"testing"
 	"time"
@@ -42,27 +43,61 @@ func TestIsSelfUnderEitherJID(t *testing.T) {
 	}
 }
 
-func TestMentionsSelfUnderEitherJID(t *testing.T) {
+func mentionText(ci *waProto.ContextInfo) *waProto.Message {
+	return &waProto.Message{ExtendedTextMessage: &waProto.ExtendedTextMessage{Text: proto.String("hi"), ContextInfo: ci}}
+}
+
+func TestMentionsOfYouUnderEitherJID(t *testing.T) {
 	resolver := newNameResolver(fakeSelf{newFakeContacts(), []types.JID{pnMe, lidMe}})
 	for _, jid := range []string{pnMe.String(), lidMe.String(), types.NewADJID(pnMe.User, 0, 7).String()} {
-		msg := &waProto.Message{ExtendedTextMessage: &waProto.ExtendedTextMessage{
-			ContextInfo: &waProto.ContextInfo{MentionedJID: []string{jid}},
-		}}
-		if !mentionsSelf(msg, resolver) {
-			t.Errorf("mentionsSelf(%s) = false", jid)
+		got := extractMentions(mentionText(&waProto.ContextInfo{MentionedJID: []string{jid}}), resolver)
+		if !got.Me || len(got.JIDs) != 1 || strings.Contains(got.JIDs[0], ":") {
+			t.Errorf("extractMentions(%s) = %+v, want you, as a non-AD JID", jid, got)
 		}
 	}
-	other := &waProto.Message{ExtendedTextMessage: &waProto.ExtendedTextMessage{
-		ContextInfo: &waProto.ContextInfo{MentionedJID: []string{pnPriya.String()}},
-	}}
-	if mentionsSelf(other, resolver) {
-		t.Error("mention of another participant counted as a self mention")
+	other := extractMentions(mentionText(&waProto.ContextInfo{MentionedJID: []string{lidPriya.String()}}), resolver)
+	if other.Me || len(other.JIDs) != 1 || other.JIDs[0] != lidPriya.String() {
+		t.Errorf("mention of another participant = %+v", other)
 	}
-	if mentionsSelf(&waProto.Message{Conversation: proto.String("plain")}, resolver) {
-		t.Error("plain message counted as a mention")
+	if got := extractMentions(&waProto.Message{Conversation: proto.String("plain")}, resolver); got.Me || got.JIDs != nil {
+		t.Errorf("plain message = %+v", got)
 	}
-	if mentionsSelf(nil, resolver) || mentionsSelf(&waProto.Message{}, nil) {
+	if extractMentions(nil, resolver).Me || extractMentions(mentionText(nil), nil).Me {
 		t.Error("missing message or resolver counted as a mention")
+	}
+}
+
+// "@all" names nobody: WhatsApp counts it in nonJIDMentions, and it is for you too.
+func TestMentionOfEveryoneIsForYou(t *testing.T) {
+	resolver := newNameResolver(fakeSelf{newFakeContacts(), []types.JID{pnMe, lidMe}})
+	got := extractMentions(mentionText(&waProto.ContextInfo{NonJIDMentions: proto.Uint32(1)}), resolver)
+	if !got.Me || len(got.JIDs) != 0 {
+		t.Errorf("@all = %+v, want a mention of you naming nobody", got)
+	}
+}
+
+func TestMentionNumbersBecomeNames(t *testing.T) {
+	s := newTestStore(t)
+	f := newFakeContacts()
+	f.contacts[pnPriya] = types.ContactInfo{FullName: "Priya Raman"}
+	s.names = newNameResolver(fakeSelf{f, []types.JID{pnMe, lidMe}})
+	ctx := context.Background()
+	jids := strings.Join([]string{pnPriya.String(), lidMe.String()}, " ")
+
+	got := s.nameMentions(ctx, "@15550100101 and @208000000000999: lunch? cc @155501001019", jids)
+	if want := "@Priya Raman and @You: lunch? cc @155501001019"; got != want {
+		t.Errorf("nameMentions = %q, want %q", got, want)
+	}
+	if got := s.nameMentions(ctx, "@15550100101 hi", ""); got != "@15550100101 hi" {
+		t.Errorf("a message with no stored mentions changed: %q", got)
+	}
+	for text, want := range map[string]bool{
+		"@208000000000999": true, "hey @208000000000999!": true,
+		"@2080000000009991": false, "208000000000999": false, "": false,
+	} {
+		if got := hasMentionOf(text, lidMe.User); got != want {
+			t.Errorf("hasMentionOf(%q) = %v, want %v", text, got, want)
+		}
 	}
 }
 

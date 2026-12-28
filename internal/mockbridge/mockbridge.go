@@ -334,7 +334,8 @@ func (s *Server) handleMentions(w http.ResponseWriter, r *http.Request) {
 	for jid, messages := range s.msgs {
 		chat := s.chats[jid]
 		for _, m := range messages {
-			if !m.MentionedMe || m.FromMe || chat == nil || !chat.IsGroup {
+			repliesToYou := m.QuotedText != "" && m.QuotedFromMe
+			if !(m.MentionedMe || repliesToYou) || m.FromMe || chat == nil || !chat.IsGroup {
 				continue
 			}
 			name := ""

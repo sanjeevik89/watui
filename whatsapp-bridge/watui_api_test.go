@@ -162,7 +162,7 @@ func TestListMentionsAndLoadOlderMessageContext(t *testing.T) {
 		if id == "direct" {
 			chat = direct
 		}
-		if err := s.SetMessageMention(id, chat, true); err != nil {
+		if err := s.SetMessageMentions(id, chat, mentionInfo{Me: true}); err != nil {
 			t.Fatal(err)
 		}
 	}

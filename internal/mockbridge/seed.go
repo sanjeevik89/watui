@@ -172,7 +172,7 @@ func seed(s *Server, now time.Time) {
 		m{From: nora, Text: "Dinner at ours on Sunday? Dad is making paella", Time: ago(5 * time.Hour)},
 		m{From: ravi, Text: "Count me in!", Time: ago(4*time.Hour + 30*time.Minute)},
 		m{FromMe: true, Text: "Yes please, I'll bring dessert 🍰", Time: ago(4 * time.Hour)},
-		m{From: nora, Text: "Lovely ❤️ 1pm", Time: ago(3*time.Hour + 50*time.Minute)},
+		m{From: nora, Text: "Lovely ❤️ 1pm", QuotedText: "Yes please, I'll bring dessert 🍰", QuotedFromMe: true, Time: ago(3*time.Hour + 50*time.Minute)},
 	)
 
 	add(groupHikers,

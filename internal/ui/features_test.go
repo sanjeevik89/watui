@@ -11,7 +11,9 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/x/ansi"
 	"github.com/sanjeevik89/watui/internal/config"
+	"github.com/sanjeevik89/watui/internal/mockbridge"
 	"github.com/sanjeevik89/watui/pkg/types"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -485,20 +487,92 @@ func TestMentionsFilterShowsGroupsInTheChatList(t *testing.T) {
 
 	h.keys("5")
 	require.Equal(t, FilterMentions, h.m.listOpts.Filter)
-	require.Len(t, h.m.visibleChats(), 1)
+	require.Len(t, h.m.visibleChats(), 2)
 	group := h.m.visibleChats()[0]
 	assert.Equal(t, "Platform Team", displayName(group))
 	assert.Equal(t, "@You can take a look at the test logs?", group.LastMsg)
+	family := h.m.visibleChats()[1]
+	assert.Equal(t, "Family", displayName(family), "a reply to your message counts too")
+	assert.Equal(t, "↪ Lovely ❤️ 1pm", family.LastMsg)
 
 	screen := h.screen()
 	assert.Contains(t, screen, "filter: mentions")
 	assert.Contains(t, screen, "Platform Team")
 	assert.Contains(t, screen, "@You can take a look at the tes")
+	assert.Contains(t, screen, "↪ Lovely")
 	assert.NotContains(t, screen, "Enter: open chat at message")
 
 	h.keys("enter")
 	assert.Equal(t, "120363000000000001@g.us", h.m.activeChat)
 	assert.Empty(t, h.m.highlightID, "opening a filtered group uses normal chat navigation")
+}
+
+const (
+	mockBookClub = "120363000000000004@g.us"
+	mockFlat     = "120363000000000005@g.us"
+)
+
+// A new mention of you, or reply to you, joins the filter as soon as it arrives,
+// before the bridge is asked again.
+func TestMentionsAndRepliesToYouJoinTheFilterLive(t *testing.T) {
+	m := readyModel(t, 120, 34)
+	m.sidebar.contacts = []types.Contact{
+		{JID: mockBookClub, Name: "Book Club", IsGroup: true},
+		{JID: mockFlat, Name: "Flat 4B", IsGroup: true},
+		{JID: "family@g.us", Name: "Family", IsGroup: true},
+		{JID: "15550100107@s.whatsapp.net", Name: "Mei"},
+	}
+	m.listOpts.Filter = FilterMentions
+	now := time.Now()
+	next, _ := m.Update(updatesMsg{after: 4, cursor: 9, messages: []types.Message{
+		{ID: "reply", ChatJID: mockBookClub, Text: "Good pick!", QuotedText: "Piranesi?", QuotedOwn: true, Timestamp: now},
+		{ID: "mention", ChatJID: mockFlat, Text: "@You bins tonight?", MentionedMe: true, Timestamp: now},
+		{ID: "theirs", ChatJID: "family@g.us", Text: "Nice", QuotedText: "Count me in!", Timestamp: now},
+		{ID: "mine", ChatJID: "family@g.us", Text: "Thanks", QuotedOwn: true, IsOwn: true, Timestamp: now},
+		{ID: "direct", ChatJID: "15550100107@s.whatsapp.net", Text: "Sure", QuotedOwn: true, Timestamp: now},
+	}})
+	m = next.(Model)
+
+	previews := map[string]string{}
+	for _, c := range m.visibleChats() {
+		previews[displayName(c)] = c.LastMsg
+	}
+	assert.Equal(t, map[string]string{"Book Club": "↪ Good pick!", "Flat 4B": "@You bins tonight?"}, previews,
+		"replies to others, your own messages and direct chats stay out")
+
+	// A redelivered update is not listed twice
+	next, _ = m.Update(updatesMsg{after: 9, cursor: 10, messages: []types.Message{
+		{ID: "mention", ChatJID: mockFlat, Text: "@You bins tonight?", MentionedMe: true, Timestamp: now},
+	}})
+	assert.Len(t, next.(Model).mentions.items, 2)
+}
+
+// The bridge flags a mention just after it stores the message, so the first
+// look at a new group message may miss it: the filter asks the bridge again.
+func TestMentionsFilterAsksAgainWhenAGroupGetsAMessage(t *testing.T) {
+	h := newHarness(t, 120, 34)
+	h.keys("5")
+	require.Len(t, h.m.visibleChats(), 2)
+
+	stored := h.bridge.InjectMessage(mockbridge.Message{ChatJID: mockBookClub, From: "15550100107",
+		Text: "@You what did you think?", MentionedMe: true})
+	unflagged := types.Message{ID: stored.ID, ChatJID: mockBookClub, From: "15550100107",
+		Text: stored.Text, Timestamp: stored.Time}
+	h.send(updatesMsg{after: h.m.updateCursor, cursor: h.m.updateCursor + 1, messages: []types.Message{unflagged}})
+
+	names := chatNames(h.m.visibleChats())
+	assert.Contains(t, names, "Book Club")
+}
+
+func TestMentionsFilterSaysWhenNothingIsForYou(t *testing.T) {
+	m := readyModel(t, 120, 34)
+	m.sidebar.contacts = []types.Contact{{JID: "group@g.us", Name: "Team", IsGroup: true}}
+	m.mentions.items = []types.Message{
+		{ID: "theirs", ChatJID: "group@g.us", Text: "Nice", QuotedText: "Hi", Timestamp: time.Now()},
+	}
+	m.listOpts.Filter = FilterMentions
+	assert.Empty(t, m.visibleChats())
+	assert.Contains(t, ansi.Strip(m.View()), "No mentions or replies yet.")
 }
 
 func TestFilterFiveSwitchesBetweenMentionsAndOtherChatFilters(t *testing.T) {

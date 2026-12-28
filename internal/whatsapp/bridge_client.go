@@ -424,6 +424,8 @@ func (bc *BridgeClient) GetMessagesAround(chatJID, messageID string, limit int) 
 	return convertMessages(chatJID, result.Messages), nil
 }
 
+// GetMentions returns the group messages meant for you, newest first: each one
+// @mentions you or everyone (MentionedMe), or replies to your message (QuotedOwn).
 func (bc *BridgeClient) GetMentions(limit int) ([]types.Message, error) {
 	endpoint := fmt.Sprintf("%s/api/mentions?limit=%d", bc.baseURL, limit)
 	resp, err := bc.httpClient.Get(endpoint)
@@ -445,7 +447,6 @@ func (bc *BridgeClient) GetMentions(limit int) ([]types.Message, error) {
 	for _, item := range result.Mentions {
 		msg := convertMessages(item.ChatJID, []MessageInfo{item.MessageInfo})[0]
 		msg.ChatName = item.ChatName
-		msg.MentionedMe = true
 		mentions = append(mentions, msg)
 	}
 	return mentions, nil

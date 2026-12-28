@@ -786,7 +786,11 @@ func (m Model) handleUpdates(msg updatesMsg) (Model, tea.Cmd) {
 		// A mute or unmute on the phone sends no message: pick it up anyway
 		if m.live && time.Since(m.chatsAsked) >= chatsRefresh {
 			m.chatsAsked = time.Now()
-			return m, tea.Batch(next, m.loadChatsCmd())
+			cmds := []tea.Cmd{next, m.loadChatsCmd()}
+			if m.listOpts.Filter == FilterMentions {
+				cmds = append(cmds, m.loadMentionsCmd())
+			}
+			return m, tea.Batch(cmds...)
 		}
 		return m, next
 	}
@@ -794,23 +798,23 @@ func (m Model) handleUpdates(msg updatesMsg) (Model, tea.Cmd) {
 	m.chatsAsked = time.Now()
 	cmds := []tea.Cmd{next, m.loadChatsCmd()}
 	activeTouched, activeIncoming, toNotify := splitUpdates(msg.messages, m.activeChat, time.Now())
+	groupIncoming := false
 	for _, um := range msg.messages {
 		if !SameChat(um.ChatJID, m.activeChat) {
 			// Cached history for other chats is stale; it reloads when opened
 			delete(m.messages, um.ChatJID)
 		}
-		if um.MentionedMe && !um.IsOwn && strings.HasSuffix(um.ChatJID, "@g.us") {
-			found := false
-			for _, item := range m.mentions.items {
-				if item.ID == um.ID && item.ChatJID == um.ChatJID {
-					found = true
-					break
-				}
-			}
-			if !found {
-				m.mentions.items = append([]types.Message{um}, m.mentions.items...)
-			}
+		if !um.IsOwn && strings.HasSuffix(um.ChatJID, "@g.us") {
+			groupIncoming = true
 		}
+		if mentionsYou(um) && !m.hasMention(um) {
+			m.mentions.items = append([]types.Message{um}, m.mentions.items...)
+		}
+	}
+	if groupIncoming && m.listOpts.Filter == FilterMentions {
+		// The bridge flags a mention, and names a quote's author, just after it
+		// stores the message: ask again rather than trust this first look
+		cmds = append(cmds, m.loadMentionsCmd())
 	}
 	if activeTouched {
 		cmds = append(cmds, m.loadMessagesCmd(m.activeChat))
@@ -1109,7 +1113,7 @@ func (m Model) visibleChats() []types.Contact {
 	if m.listOpts.Filter == FilterMentions {
 		latest := make(map[string]types.Message)
 		for _, msg := range m.mentions.items {
-			if !msg.MentionedMe || msg.IsOwn || msg.ChatJID == "" {
+			if !mentionsYou(msg) {
 				continue
 			}
 			current, ok := latest[msg.ChatJID]
@@ -1124,11 +1128,31 @@ func (m Model) visibleChats() []types.Contact {
 				continue
 			}
 			c.LastMsg = MessageBody(msg)
+			if !msg.MentionedMe {
+				c.LastMsg = "↪ " + c.LastMsg // a reply to your message
+			}
 			c.LastMessageTime = msg.Timestamp
 			contacts = append(contacts, c)
 		}
 	}
 	return FilterSortChats(contacts, m.listOpts)
+}
+
+// hasMention reports whether msg is already in the Mentions filter's list.
+func (m Model) hasMention(msg types.Message) bool {
+	for _, item := range m.mentions.items {
+		if item.ID == msg.ID && item.ChatJID == msg.ChatJID {
+			return true
+		}
+	}
+	return false
+}
+
+// mentionsYou reports whether a message puts its group in the Mentions filter,
+// like the @ WhatsApp shows on a group: someone else's message there that
+// @mentions you or everyone, or replies to one of yours.
+func mentionsYou(msg types.Message) bool {
+	return !msg.IsOwn && strings.HasSuffix(msg.ChatJID, "@g.us") && (msg.MentionedMe || msg.QuotedOwn)
 }
 
 // selectedJID is the JID of the highlighted chat in the sidebar, or "".

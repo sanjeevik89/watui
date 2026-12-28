@@ -888,7 +888,7 @@ func (m Model) renderChatList(d layoutDims) string {
 	}
 	body := []string{st.dim.Render(fit(line1, inner)), st.dim.Render(fit(line2, inner))}
 	if len(visible) == 0 && m.listOpts.Filter == FilterMentions {
-		message := "No groups have mentioned you yet."
+		message := "No mentions or replies yet."
 		if m.mentions.loading {
 			message = "Loading mentions…"
 		}
