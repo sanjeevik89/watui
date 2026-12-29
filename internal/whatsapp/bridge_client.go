@@ -296,6 +296,8 @@ type MessageInfo struct {
 	QuotedFromMe     bool   `json:"quoted_from_me,omitempty"`
 	MentionedMe      bool   `json:"mentioned_me,omitempty"`
 	ViewOnce         bool   `json:"view_once,omitempty"`
+	ForwardingScore  int    `json:"forwarding_score,omitempty"`
+	ForwardedFrom    string `json:"forwarded_from,omitempty"`
 }
 
 type MentionInfo struct {
@@ -477,6 +479,9 @@ func convertMessages(chatJID string, messages []MessageInfo) []types.Message {
 			SenderName:  msg.SenderName,
 			MentionedMe: msg.MentionedMe,
 			ViewOnce:    msg.ViewOnce,
+
+			ForwardingScore: msg.ForwardingScore,
+			ForwardedFrom:   msg.ForwardedFrom,
 		})
 	}
 	return out
@@ -663,6 +668,9 @@ func (bc *BridgeClient) GetUpdates(after int64) (int64, []types.Message, error) 
 			ChatMuted:   u.ChatMuted,
 			MentionedMe: u.MentionedMe,
 			ViewOnce:    u.ViewOnce,
+
+			ForwardingScore: u.ForwardingScore,
+			ForwardedFrom:   u.ForwardedFrom,
 		})
 	}
 	return result.Cursor, messages, nil

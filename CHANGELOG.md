@@ -4,6 +4,11 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Added - forwarded messages are labelled (#28, part 1)
+
+- Forwarded messages show `[forwarded]`, `[forwarded many times]` or
+  `[forwarded from <channel>]`. Messages stored before this change aren't labelled.
+
 ### Changed - view-once media stays on your phone (#29)
 
 - View-once photos, videos and voice messages are tagged `[view once]`, and `d` won't

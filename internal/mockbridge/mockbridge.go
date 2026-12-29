@@ -77,6 +77,9 @@ type Message struct {
 	QuotedFromMe bool
 	MentionedMe  bool
 	ViewOnce     bool
+
+	ForwardingScore int
+	ForwardedFrom   string
 	quotedName   string
 	seq          int64 // position in the update feed
 }
@@ -492,6 +495,7 @@ func info(m *Message) whatsapp.MessageInfo {
 		MediaType: m.MediaType, Filename: m.Filename, QuotedText: m.QuotedText,
 		QuotedSenderName: m.quotedName, QuotedFromMe: m.QuotedText != "" && m.QuotedFromMe,
 		MentionedMe: m.MentionedMe, ViewOnce: m.ViewOnce,
+		ForwardingScore: m.ForwardingScore, ForwardedFrom: m.ForwardedFrom,
 	}
 }
 

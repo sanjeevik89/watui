@@ -148,6 +148,7 @@ func seed(s *Server, now time.Time) {
 	)
 
 	add(dm(lucia),
+		m{From: lucia, Text: "Forward this to everyone you know ✨", ForwardingScore: 6, Time: ago(10*day + time.Hour)},
 		m{From: lucia, Text: "Feliz cumpleaños! 🎂 Hope you have a great day", Time: ago(10 * day)},
 		m{FromMe: true, Text: "Gracias Lucía! ❤️", Time: ago(10*day - time.Hour)},
 	)

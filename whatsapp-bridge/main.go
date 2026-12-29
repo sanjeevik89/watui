@@ -436,6 +436,9 @@ func handleMessage(client *whatsmeow.Client, messageStore *MessageStore, msg *ev
 			logger.Warnf("Failed to store mention metadata: %v", err)
 		}
 		messageStore.SetDirectPath(msg.Info.ID, chatJID, extractDirectPath(msg.Message))
+		if err := messageStore.SetForward(msg.Info.ID, chatJID, extractForward(msg.Message)); err != nil {
+			logger.Warnf("Failed to store forward label: %v", err)
+		}
 		if isViewOnce(msg) {
 			if err := messageStore.SetViewOnce(msg.Info.ID, chatJID); err != nil {
 				logger.Warnf("Failed to mark message as view once: %v", err)
@@ -533,6 +536,10 @@ type MessageInfo struct {
 	MentionedMe      bool   `json:"mentioned_me,omitempty"`
 	// ViewOnce media opens only on your phone: /api/download refuses it
 	ViewOnce bool `json:"view_once,omitempty"`
+
+	// How often it was forwarded (0: not forwarded), and from which channel
+	ForwardingScore int    `json:"forwarding_score,omitempty"`
+	ForwardedFrom   string `json:"forwarded_from,omitempty"`
 }
 
 // MessagesListResponse represents the response for the messages list API
@@ -1117,6 +1124,9 @@ func handleHistorySync(client *whatsmeow.Client, messageStore *MessageStore, his
 						logger.Warnf("Failed to store history mention metadata: %v", mentionErr)
 					}
 					messageStore.SetDirectPath(msgID, chatJID, extractDirectPath(raw))
+					if err := messageStore.SetForward(msgID, chatJID, extractForward(raw)); err != nil {
+						logger.Warnf("Failed to store history forward label: %v", err)
+					}
 					if isViewOnce(synced) {
 						if err := messageStore.SetViewOnce(msgID, chatJID); err != nil {
 							logger.Warnf("Failed to mark history message as view once: %v", err)
