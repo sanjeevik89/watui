@@ -35,6 +35,7 @@ func (store *MessageStore) migrate() error {
 		"ALTER TABLE messages ADD COLUMN quoted_sender_jid TEXT",
 		"ALTER TABLE messages ADD COLUMN mentioned_me INTEGER NOT NULL DEFAULT 0",
 		"ALTER TABLE messages ADD COLUMN mentioned_jids TEXT",
+		"ALTER TABLE messages ADD COLUMN view_once INTEGER NOT NULL DEFAULT 0",
 	}
 	for _, stmt := range alters {
 		if _, err := store.db.Exec(stmt); err != nil && !strings.Contains(err.Error(), "duplicate column") {
@@ -191,7 +192,7 @@ func (store *MessageStore) ListMessages(chatJID string, limit int) ([]MessageInf
 		SELECT COALESCE(m.id, ''), COALESCE(m.sender, ''), COALESCE(m.content, ''), m.timestamp, m.is_from_me,
 			COALESCE(m.media_type, ''), COALESCE(m.filename, ''), COALESCE(m.quoted_text, ''),
 			COALESCE(m.sender_jid, ''), COALESCE(m.sender_name, ''), COALESCE(m.mentioned_me, 0),
-			COALESCE(m.mentioned_jids, ''), `+quoteColumns+`
+			COALESCE(m.mentioned_jids, ''), COALESCE(m.view_once, 0), `+quoteColumns+`
 		FROM messages m `+quoteJoin+`
 		WHERE m.chat_jid = ? AND m.timestamp >= ?
 		ORDER BY m.timestamp DESC LIMIT ?`, chatJID, windowStart, limit)
@@ -209,7 +210,7 @@ func (store *MessageStore) ListMessages(chatJID string, limit int) ([]MessageInf
 		var q storedQuote
 		var mentioned string
 		dest := append([]any{&m.ID, &m.From, &m.Text, &ts, &m.IsFromMe, &m.MediaType, &m.Filename, &m.QuotedText,
-			&m.SenderJID, &pushName, &m.MentionedMe, &mentioned}, q.scanDest()...)
+			&m.SenderJID, &pushName, &m.MentionedMe, &mentioned, &m.ViewOnce}, q.scanDest()...)
 		if err := rows.Scan(dest...); err != nil {
 			return nil, err
 		}
@@ -249,7 +250,7 @@ func (store *MessageStore) ListMessagesAround(chatJID, messageID string, limit i
 		SELECT COALESCE(m.id, ''), COALESCE(m.sender, ''), COALESCE(m.content, ''), m.timestamp, m.is_from_me,
 			COALESCE(m.media_type, ''), COALESCE(m.filename, ''), COALESCE(m.quoted_text, ''),
 			COALESCE(m.sender_jid, ''), COALESCE(m.sender_name, ''), COALESCE(m.mentioned_me, 0),
-			COALESCE(m.mentioned_jids, ''), `+quoteColumns+`
+			COALESCE(m.mentioned_jids, ''), COALESCE(m.view_once, 0), `+quoteColumns+`
 		FROM messages m `+quoteJoin+`
 		WHERE m.rowid IN (SELECT rowid FROM selected)
 		ORDER BY m.timestamp ASC`, chatJID, messageID, limit, limit)
@@ -267,7 +268,7 @@ func (store *MessageStore) ListMessagesAround(chatJID, messageID string, limit i
 		var q storedQuote
 		var mentioned string
 		dest := append([]any{&m.ID, &m.From, &m.Text, &ts, &m.IsFromMe, &m.MediaType, &m.Filename, &m.QuotedText,
-			&m.SenderJID, &pushName, &m.MentionedMe, &mentioned}, q.scanDest()...)
+			&m.SenderJID, &pushName, &m.MentionedMe, &mentioned, &m.ViewOnce}, q.scanDest()...)
 		if err := rows.Scan(dest...); err != nil {
 			return nil, err
 		}
@@ -313,7 +314,7 @@ func (store *MessageStore) ListMentions(limit int) ([]MentionInfo, error) {
 		SELECT m.chat_jid, COALESCE(c.name, ''), COALESCE(m.id, ''), COALESCE(m.sender, ''),
 			COALESCE(m.content, ''), m.timestamp, COALESCE(m.media_type, ''), COALESCE(m.filename, ''),
 			COALESCE(m.quoted_text, ''), COALESCE(m.sender_jid, ''), COALESCE(m.sender_name, ''),
-			COALESCE(m.mentioned_me, 0), COALESCE(m.mentioned_jids, ''), `+quoteColumns+`
+			COALESCE(m.mentioned_me, 0), COALESCE(m.mentioned_jids, ''), COALESCE(m.view_once, 0), `+quoteColumns+`
 		FROM messages m LEFT JOIN chats c ON c.jid = m.chat_jid `+quoteJoin+`
 		WHERE m.is_from_me = 0 AND m.chat_jid LIKE '%@g.us' AND m.timestamp >= ?
 			AND (`+strings.Join(forYou, " OR ")+`)
@@ -332,7 +333,7 @@ func (store *MessageStore) ListMentions(limit int) ([]MentionInfo, error) {
 		var q storedQuote
 		dest := append([]any{&item.ChatJID, &item.ChatName, &item.ID, &item.From, &item.Text, &ts,
 			&item.MediaType, &item.Filename, &item.QuotedText, &item.SenderJID, &pushName,
-			&item.MentionedMe, &mentioned}, q.scanDest()...)
+			&item.MentionedMe, &mentioned, &item.ViewOnce}, q.scanDest()...)
 		if err := rows.Scan(dest...); err != nil {
 			return nil, err
 		}
@@ -387,7 +388,7 @@ func (store *MessageStore) ListUpdates(after int64, limit int) (int64, []UpdateI
 			COALESCE(m.content, ''), m.timestamp, m.is_from_me, COALESCE(m.media_type, ''),
 			COALESCE(m.filename, ''), COALESCE(m.quoted_text, ''),
 			COALESCE(m.sender_jid, ''), COALESCE(m.sender_name, ''), COALESCE(m.mentioned_me, 0),
-			COALESCE(m.mentioned_jids, ''), `+quoteColumns+`
+			COALESCE(m.mentioned_jids, ''), COALESCE(m.view_once, 0), `+quoteColumns+`
 		FROM messages m LEFT JOIN chats c ON c.jid = m.chat_jid `+quoteJoin+`
 		WHERE m.rowid > ?
 		ORDER BY m.rowid ASC LIMIT ?`, after, limit)
@@ -407,7 +408,7 @@ func (store *MessageStore) ListUpdates(after int64, limit int) (int64, []UpdateI
 		var q storedQuote
 		var mentioned string
 		dest := append([]any{&rowid, &u.ID, &u.ChatJID, &u.ChatName, &u.From, &u.Text, &ts, &u.IsFromMe,
-			&u.MediaType, &u.Filename, &u.QuotedText, &u.SenderJID, &pushName, &u.MentionedMe, &mentioned}, q.scanDest()...)
+			&u.MediaType, &u.Filename, &u.QuotedText, &u.SenderJID, &pushName, &u.MentionedMe, &mentioned, &u.ViewOnce}, q.scanDest()...)
 		if err := rows.Scan(dest...); err != nil {
 			return after, nil, err
 		}

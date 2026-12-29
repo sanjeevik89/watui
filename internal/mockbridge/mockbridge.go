@@ -76,6 +76,7 @@ type Message struct {
 	QuotedFrom   string
 	QuotedFromMe bool
 	MentionedMe  bool
+	ViewOnce     bool
 	quotedName   string
 	seq          int64 // position in the update feed
 }
@@ -469,6 +470,10 @@ func (s *Server) handleDownload(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusNotFound, whatsapp.DownloadMediaResponse{Success: false, Message: "no media in that message"})
 		return
 	}
+	if found.ViewOnce {
+		writeJSON(w, http.StatusForbidden, whatsapp.DownloadMediaResponse{Success: false, Message: "view-once media opens only on your phone"})
+		return
+	}
 	name := found.Filename
 	if name == "" {
 		name = found.ID + extFor(found.MediaType)
@@ -486,7 +491,7 @@ func info(m *Message) whatsapp.MessageInfo {
 		ID: m.ID, From: m.From, Text: m.Text, Timestamp: m.Time.Unix(), IsFromMe: m.FromMe,
 		MediaType: m.MediaType, Filename: m.Filename, QuotedText: m.QuotedText,
 		QuotedSenderName: m.quotedName, QuotedFromMe: m.QuotedText != "" && m.QuotedFromMe,
-		MentionedMe: m.MentionedMe,
+		MentionedMe: m.MentionedMe, ViewOnce: m.ViewOnce,
 	}
 }
 

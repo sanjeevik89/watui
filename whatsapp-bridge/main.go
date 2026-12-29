@@ -162,9 +162,11 @@ func (store *MessageStore) StoreMessage(id, chatJID, sender, content string, tim
 
 	_, err := store.db.Exec(
 		`INSERT OR REPLACE INTO messages 
-		(id, chat_jid, sender, content, timestamp, is_from_me, media_type, filename, url, media_key, file_sha256, file_enc_sha256, file_length) 
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		(id, chat_jid, sender, content, timestamp, is_from_me, media_type, filename, url, media_key, file_sha256, file_enc_sha256, file_length, view_once) 
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+			COALESCE((SELECT view_once FROM messages WHERE id = ? AND chat_jid = ?), 0))`,
 		id, chatJID, sender, content, timestamp, isFromMe, mediaType, filename, url, mediaKey, fileSHA256, fileEncSHA256, fileLength,
+		id, chatJID,
 	)
 	return err
 }
@@ -434,6 +436,11 @@ func handleMessage(client *whatsmeow.Client, messageStore *MessageStore, msg *ev
 			logger.Warnf("Failed to store mention metadata: %v", err)
 		}
 		messageStore.SetDirectPath(msg.Info.ID, chatJID, extractDirectPath(msg.Message))
+		if isViewOnce(msg) {
+			if err := messageStore.SetViewOnce(msg.Info.ID, chatJID); err != nil {
+				logger.Warnf("Failed to mark message as view once: %v", err)
+			}
+		}
 		if msg.Info.IsFromMe {
 			// Sending from another device means the chat has been read there
 			messageStore.SetUnread(chatJID, 0)
@@ -524,6 +531,8 @@ type MessageInfo struct {
 	QuotedSenderName string `json:"quoted_sender_name,omitempty"`
 	QuotedFromMe     bool   `json:"quoted_from_me,omitempty"`
 	MentionedMe      bool   `json:"mentioned_me,omitempty"`
+	// ViewOnce media opens only on your phone: /api/download refuses it
+	ViewOnce bool `json:"view_once,omitempty"`
 }
 
 // MessagesListResponse represents the response for the messages list API
@@ -1008,8 +1017,10 @@ func handleHistorySync(client *whatsmeow.Client, messageStore *MessageStore, his
 				// Live messages arrive unwrapped; synced ones keep their wrapper, such
 				// as the ephemeral one every message in a disappearing chat has
 				raw := msg.Message.Message
+				var synced *events.Message
 				if raw != nil {
-					raw = events.UnwrapMessage(raw)
+					synced = unwrapSynced(raw)
+					raw = synced.Message
 				}
 
 				// Extract text content
@@ -1106,6 +1117,11 @@ func handleHistorySync(client *whatsmeow.Client, messageStore *MessageStore, his
 						logger.Warnf("Failed to store history mention metadata: %v", mentionErr)
 					}
 					messageStore.SetDirectPath(msgID, chatJID, extractDirectPath(raw))
+					if isViewOnce(synced) {
+						if err := messageStore.SetViewOnce(msgID, chatJID); err != nil {
+							logger.Warnf("Failed to mark history message as view once: %v", err)
+						}
+					}
 					// Log successful message storage
 					if mediaType != "" {
 						logger.Infof("Stored message: [%s] %s -> %s: [%s: %s] %s",

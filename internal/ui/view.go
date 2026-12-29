@@ -536,7 +536,9 @@ func (m Model) bodySegs(msg types.Message) []seg {
 	var parts []string
 	if k := mediaKind(msg.MediaType); k != "" {
 		label := "[" + k + "]"
-		if msg.Filename != "" {
+		if msg.ViewOnce {
+			label += " [view once]"
+		} else if msg.Filename != "" {
 			label += " " + SanitizeLine(msg.Filename)
 		}
 		parts = append(parts, label)
@@ -567,7 +569,7 @@ func (m Model) bodySegs(msg types.Message) []seg {
 		out = append(out, seg{" [uploading…]", st.dim})
 	case msg.SendError != "":
 		out = append(out, seg{" [not sent]", st.err})
-	case msg.MediaType != "":
+	case msg.MediaType != "" && !msg.ViewOnce:
 		if m.mediaPaths[msg.ID] != "" {
 			out = append(out, seg{" [saved · Ctrl+O to open]", st.text})
 		} else {
