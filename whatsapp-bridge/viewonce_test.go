@@ -32,6 +32,9 @@ func TestViewOnceIsRecognisedInEveryWrapper(t *testing.T) {
 func TestViewOnceMediaIsListedButNotDownloaded(t *testing.T) {
 	s := newTestStore(t)
 	chat := "15550100101@s.whatsapp.net"
+	if err := s.StoreChat(chat, "", time.Now()); err != nil { // messages belong to a stored chat
+		t.Fatal(err)
+	}
 	store := func() {
 		if err := s.StoreMessage("v1", chat, "15550100101", "", time.Now(), false,
 			"image", "a.jpg", "", nil, nil, nil, 0); err != nil {

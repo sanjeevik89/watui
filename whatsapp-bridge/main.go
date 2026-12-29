@@ -535,7 +535,7 @@ type MessageInfo struct {
 	QuotedFromMe     bool   `json:"quoted_from_me,omitempty"`
 	MentionedMe      bool   `json:"mentioned_me,omitempty"`
 	// ViewOnce media opens only on your phone: /api/download refuses it
-	ViewOnce         bool   `json:"view_once,omitempty"`
+	ViewOnce bool `json:"view_once,omitempty"`
 
 	// How often it was forwarded (0: not forwarded), and from which channel
 	ForwardingScore int    `json:"forwarding_score,omitempty"`
