@@ -20,6 +20,7 @@ A high-fidelity, cross-platform Terminal User Interface (TUI) for WhatsApp, opti
 - **Per-chat drafts**: unsent text is kept when you switch chats
 - **Media**: photos, videos, voice notes and documents appear as cards in the chat; `d` downloads to `~/Downloads/watui/`, `Ctrl+O` opens the file
 - **Send photos, videos and files** (`a`): type, paste or drop a file's path (the folder is listed as you type, `Tab` completes), add a caption, and it goes as a photo, video, voice note, audio file or document; `Tab` sends a photo, video or audio file as a document instead, uncompressed. It shows as `[uploading…]` until WhatsApp has it
+- **Forwards**: forwarded messages are labelled `[forwarded]`, `[forwarded many times]` or `[forwarded from <channel>]`, and `f` forwards the picked (or newest) message to up to 5 chats, with WhatsApp's limits: a message that was already forwarded goes to one group at most, and one forwarded many times to a single chat
 - **Colour palettes** (`t`): wa-tui's Ocean (default), Matrix, Amber, Nord and Paper (light), plus Midnight and WhatsApp dark, saved to `~/.watui/settings.json`
 - **Read receipts**: opening a chat to type marks it read (direct chats; can be turned off on the bridge)
 
@@ -106,6 +107,7 @@ WaTUI now uses a **separation of concerns** architecture:
 | `/api/mentions` | GET | List incoming group messages that mention or reply to you |
 | `/api/send` | POST | Send message (optional `reply_to_id` quotes a message) |
 | `/api/send-file` | POST | Send a photo, video, audio file or document: the body is the file's bytes |
+| `/api/forward` | POST | Forward a stored message to up to 5 chats |
 | `/api/download` | POST | Download media |
 | `/api/updates` | GET | Messages stored after `?after=<cursor>` (live updates) |
 | `/api/read` | POST | Clear a chat's unread count and send read receipts |
@@ -160,6 +162,20 @@ file in `store/uploads/`, which is removed after the upload. It answers with the
 downloaded again. Status updates, channels and broadcast lists are refused (403), as for text.
 Because the file travels in the request, this works wherever the bridge runs. An older bridge
 answers 404 or "the body must be JSON", and WaTUI says to update watbridge.
+
+**Forwards.** Messages carry `forwarding_score` (how often they were forwarded; 0 or absent when
+not) and `forwarded_from` (the channel a post was forwarded from), read from the message's
+`ContextInfo` as it arrives, live or in history sync. Messages stored before upgrading the bridge
+have no score, so they aren't labelled. WaTUI shows `[forwarded many times]` from a score of 5.
+`POST /api/forward` with `{"chat_jid": ..., "message_id": ..., "to": [up to 5 JIDs]}` forwards a
+stored message as WhatsApp does: a copy of your own message that was never forwarded goes plain;
+anything else is marked forwarded with the score + 1. A message already forwarded goes to at most
+one group, one forwarded many times to one chat, and view-once media, status updates, channels
+and broadcast lists are refused. Media is downloaded and uploaded once for all the chats, and
+keeps its caption (captions of received photos, videos and documents are now stored and shown);
+mentions go as names, without notifying anyone. It answers with one `{"to", "id", "error"}` per
+chat; `success` is true only when every chat got it. An older bridge answers 404, and WaTUI says
+to update watbridge.
 
 ## 🚀 Quick Start
 
@@ -280,6 +296,7 @@ letters, `Space`, `Enter`, `Esc`, `Tab`, the arrows and `Ctrl`+letter. Nothing n
 | `d` | Download media from the picked message, or the latest media message |
 | `Ctrl+O` | Open the downloaded file |
 | `a` | Attach a photo, video or file to the open chat (replying to the picked message, if any) |
+| `f` | Forward the picked message, or the newest one, to other chats |
 | `Esc` | Clear the picked message |
 | `/` or `Ctrl+K` | Fuzzy finder (chats and messages) |
 | `t` | Colour theme picker (`↑↓` preview, `Enter` save, `Esc` cancel) |
@@ -294,6 +311,7 @@ letters, `Space`, `Enter`, `Esc`, `Tab`, the arrows and `Ctrl`+letter. Nothing n
 | `d` | Download the picked message's media, even when it isn't the newest in the chat |
 | `Tab` / `Enter` | Reply to the picked message |
 | `a` | Reply to the picked message with a photo, video or file |
+| `f` | Forward the picked message (status updates and channel posts too) |
 | `←` | Back to the chat list, keeping the pick |
 | `Esc` | Back to the chat list, clearing the pick |
 
@@ -323,6 +341,21 @@ Everything else works as when browsing (`Space` / `b`, `Ctrl+O`, `/`, `q`, ...).
 
 The box starts in the folder you last sent from. Videos over 64 MB, the lowest video limit
 WhatsApp's help gives for chats, start as documents; `Tab` sends one as a video after all.
+
+**Forwarding** (after `f`)
+
+| Key | Action |
+|-----|--------|
+| typing | Find chats by name, number or kind |
+| `↑` / `↓` | Move through the chats |
+| `Tab` | Mark or unmark the highlighted chat (`✓`, up to 5) |
+| `Enter` | Forward to the marked chats, or to the highlighted one when none is marked |
+| `Esc` | Close without forwarding |
+
+The box shows the message it forwards and, as you mark, who it goes to (`To: Priya, Family (2/5)`).
+A mark that breaks one of WhatsApp's limits is refused with the reason. Status updates, channels
+and broadcast lists aren't listed: you can forward *from* them, not *to* them. View-once media
+can't be forwarded.
 
 **Optional keys.** If your keyboard has them, these also work: `F2` (theme picker), `PgUp` / `PgDn` (page),
 `Home` / `End` (oldest / newest), and `Ctrl+↑/↓` or `Alt+↑/↓` (pick a message, also while writing). They are only
@@ -509,7 +542,8 @@ CGO_ENABLED=0 go build -gcflags="all=-N -l" -o watui ./cmd/watui
 
 ## 🐛 Known Limitations
 
-- The bridge keeps and serves only the last two hours of messages, so search and replies cover that window
+- The bridge keeps and serves only the last 48 hours of messages by default (`WATUI_BRIDGE_MESSAGE_RETENTION`), so search, replies and forwards cover that window
+- Messages stored before you upgrade the bridge aren't labelled as forwarded or view once, and their captions stay empty: the bridge doesn't keep the original messages to read them again
 - Typing indicators and presence are not shown yet
 - Read receipts are sent for direct chats only (group receipts need each sender's full JID)
 - Files can't be sent to broadcast lists, and a file that fails to send is shown as `[not sent]` only until the chat reloads

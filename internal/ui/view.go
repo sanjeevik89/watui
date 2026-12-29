@@ -683,6 +683,8 @@ func (m Model) View() string {
 			middle = overlay(middle, m.renderFinder(d), d.width, d.middleH)
 		case m.attach.open:
 			middle = overlay(middle, m.renderAttach(d), d.width, d.middleH)
+		case m.forward.open:
+			middle = overlay(middle, m.renderForward(d), d.width, d.middleH)
 		}
 	}
 
@@ -775,6 +777,8 @@ func (m Model) modeText() string {
 		return "ATTACH · Add a caption"
 	case m.attach.open:
 		return "ATTACH · Choose a file"
+	case m.forward.open:
+		return "FORWARD · Choose chats"
 	case m.picker.open:
 		return "SETTINGS · Colour palette"
 	case m.mode == "input":
@@ -823,13 +827,15 @@ func (m Model) keyHints() []keyHint {
 		return []keyHint{{"Enter", "Send"}, {"Tab", strings.ToUpper(label[:1]) + label[1:] + " / document"}, {"Esc", "Back"}}
 	case m.attach.open:
 		return []keyHint{{"Enter", "Choose"}, {"Tab", "Complete"}, {"↑↓", "Move"}, {"Esc", "Close"}}
+	case m.forward.open:
+		return []keyHint{{"Enter", "Send"}, {"Tab", "Mark"}, {"↑↓", "Move"}, {"Esc", "Close"}}
 	case m.picker.open:
 		return []keyHint{{"Enter", "apply palette"}, {"↑↓", "preview"}, {"Esc", "back"}}
 	case m.mode == "input":
 		return []keyHint{{"Enter", "Send"}, {"Esc", "clr quote / back"}, {"↑↓", "Quote"},
 			{"Ctrl+K", "Search"}, {"Ctrl+O", "Open"}}
 	case m.activeChat != "" && m.previewFocus:
-		hints := []keyHint{{"←", "Chats"}, {"↑↓", "Messages"}, {"d", "Download"}, {"?", "Help"}}
+		hints := []keyHint{{"←", "Chats"}, {"↑↓", "Messages"}, {"d", "Download"}, {"?", "Help"}, {"f", "Forward"}}
 		if readOnlyNote(m.activeChat) == "" {
 			hints = append(hints, keyHint{"Tab", "Reply"}, keyHint{"a", "Attach"})
 		}
@@ -1270,6 +1276,7 @@ var helpSections = []struct {
 		{"space / b", "page down / up"},
 		{"ctrl+d / u", "half page down / up"}, {"g / G", "oldest / newest"},
 		{"K / J", "choose what to reply to"}, {"d", "download media"}, {"a", "attach a photo or file"},
+		{"f", "forward a message"},
 		{"ctrl+o", "open the download"}}},
 	{"General", []keyHint{{"/", "search"}, {"5", "mentions"}, {"t", "theme"}, {"?", "this help"}, {"q", "quit"},
 		{"ctrl+c", "quit, anytime"}}},

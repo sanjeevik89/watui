@@ -80,8 +80,8 @@ type Message struct {
 
 	ForwardingScore int
 	ForwardedFrom   string
-	quotedName   string
-	seq          int64 // position in the update feed
+	quotedName      string
+	seq             int64 // position in the update feed
 }
 
 // SendRecord is a message WaTUI asked the bridge to send.
@@ -95,15 +95,17 @@ type SendRecord struct {
 type Server struct {
 	opts Options
 
-	mu     sync.Mutex
-	chats  map[string]*Chat
-	msgs   map[string][]*Message
-	seq    int64
-	nextID int
-	reads  []string
-	sends  []SendRecord
-	files  []SendFileRecord
-	rng    *rand.Rand
+	mu          sync.Mutex
+	chats       map[string]*Chat
+	msgs        map[string][]*Message
+	seq         int64
+	nextID      int
+	reads       []string
+	sends       []SendRecord
+	files       []SendFileRecord
+	forwards    []ForwardRecord
+	failForward map[string]bool
+	rng         *rand.Rand
 }
 
 // New returns a mock bridge, seeded with demo chats unless opts.Empty is set.
@@ -271,6 +273,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/updates", s.handleUpdates)
 	mux.HandleFunc("/api/send", s.handleSend)
 	mux.HandleFunc("/api/send-file", s.handleSendFile)
+	mux.HandleFunc("/api/forward", s.handleForward)
 	mux.HandleFunc("/api/read", s.handleRead)
 	mux.HandleFunc("/api/download", s.handleDownload)
 	return mux
