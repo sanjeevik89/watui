@@ -15,7 +15,7 @@ A high-fidelity, cross-platform Terminal User Interface (TUI) for WhatsApp, opti
 - **Archived** (`6`) and **Communities** (`7`): chats you archived on your phone are listed under `6` only, as in WhatsApp; communities and the groups in them have `7` to themselves, out of `3`
 - **Mentions filter** (`5`): show groups and communities with messages for you, like the @ on WhatsApp: ones that @mention you or everyone (`@all`), and replies to your messages (shown with `↪`). Each chat's preview is the latest of them; mentions read as names (`@Priya Raman`, `@You`) instead of numbers
 - **Live updates**: new messages appear without restarting; unread badges and a total in the status bar
-- **Notifications**: a sound and a desktop notification for new messages in chats you are not viewing (macOS, Linux, Windows); chats muted on your phone stay quiet and are marked `[muted]`
+- **Notifications**: a sound and a desktop notification for new messages in chats you are not viewing (macOS, Linux, Windows); chats muted on your phone stay quiet, and the side pane says until when
 - **Quoted replies**: `↑`/`↓` while typing (or `K`/`J` while browsing) pick a message, then send to reply to it
 - **Per-chat drafts**: unsent text is kept when you switch chats
 - **Media**: photos, videos, voice notes and documents appear as cards in the chat; `d` downloads to `~/Downloads/watui/`, `Ctrl+O` opens the file
@@ -234,13 +234,14 @@ go run ./cmd/watui
 Notifications fire only for incoming messages in chats you are not viewing, and only for
 messages from the last two minutes (so a history sync stays quiet). Like your phone, WaTUI
 doesn't notify for chats you muted there (for 8 hours, a week or always: the mute is synced
-from your phone and ends when it does) or for status updates. Muted chats are marked `[muted]`
-in the chat list, still count unread messages, and the side pane says until when they are
-muted. Muting or unmuting on the phone needs no restart: notifications follow it at once and
-the labels within 30 seconds, and the bridge log says `Chat … muted on your phone …` when it
-arrives. Use a `watui` and `watbridge` from the same release: with an older bridge the side pane
-says `on (watbridge too old to report mutes)`. Desktop notifications use `osascript` on macOS,
-`notify-send` on Linux and a PowerShell balloon on Windows.
+from your phone and ends when it does) or for status updates. Muted chats still count unread
+messages, are marked `muted` in search (`Ctrl+K`), and the side pane says until when they are
+muted; the chat list doesn't tag them. Muting or unmuting on the phone needs no restart:
+notifications follow it at once and the labels within 30 seconds, and the bridge log says
+`Chat … muted on your phone …` when it arrives. Use a `watui` and `watbridge` from the same
+release: with an older bridge the side pane says `on (watbridge too old to report mutes)`.
+Desktop notifications use `osascript` on macOS, `notify-send` on Linux and a PowerShell balloon
+on Windows.
 
 ### Linux ARM builds and releases
 

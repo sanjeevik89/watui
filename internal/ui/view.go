@@ -959,9 +959,6 @@ func (m Model) renderChatItem(c types.Contact, inner int, selected bool) []strin
 		tail = append(tail, seg{fmt.Sprintf(" [%d]", c.Unread), st.unread})
 	}
 	tail = append(tail, seg{" [" + kindTag(c) + "]", st.dim})
-	if mutedAt(c, m.now) {
-		tail = append(tail, seg{" [muted]", st.dim})
-	}
 	if t := stamp(c.LastMessageTime); t != "" {
 		tail = append(tail, seg{" " + t, st.dim})
 	}

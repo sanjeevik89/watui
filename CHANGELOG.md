@@ -4,6 +4,12 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Changed - the chat list no longer tags muted chats
+
+- Muted chats no longer show `[muted]` in the chat list, which leaves more room for their
+  names. They are still marked `muted` in search, and the side pane's "notifications" row still
+  says until when they are muted. Notifications are unchanged.
+
 ### Added - forward a message (`f`) (#28, part 2)
 
 - `f` forwards the picked message (`K`/`J`, or `→` then `↑`/`↓`), or the open chat's newest one,
