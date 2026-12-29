@@ -4,6 +4,32 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Changed - the chat list no longer tags muted chats
+
+- Muted chats no longer show `[muted]` in the chat list, which leaves more room for their
+  names. They are still marked `muted` in search, and the side pane's "notifications" row still
+  says until when they are muted. Notifications are unchanged.
+
+### Added - forward a message (`f`) (#28, part 2)
+
+- `f` forwards the picked message (`K`/`J`, or `→` then `↑`/`↓`), or the open chat's newest one,
+  from any chat, status updates and channels included. The Forward box shows the message and
+  lists your chats like the finder: type to filter, `Tab` marks up to 5 (`✓`, with
+  `To: Priya, Family (2/5)`), `Enter` sends to the marked chats or to the highlighted one, `Esc`
+  closes. Status updates, channels and broadcast lists aren't listed.
+- WhatsApp's limits are applied as you mark, with the reason: a message that was already
+  forwarded goes to one group at most, and one forwarded many times to a single chat. View-once
+  media can't be forwarded.
+- The flash line says who got it, and names any chat that didn't, with why. A copy sent to the
+  open chat shows at once. With an older bridge it says to update watbridge.
+- Bridge: `POST /api/forward` checks the same limits, sends your own message that was never
+  forwarded as a plain copy and anything else marked forwarded with its score + 1, downloads and
+  uploads media once for every chat, and stores each copy with its score. Mentions go as names,
+  without notifying anyone, and replies aren't quoted.
+- Bridge: captions of received photos, videos and documents are now stored and shown, so they
+  are forwarded with their media.
+- The mock bridge forwards too.
+
 ### Added - forwarded messages are labelled (#28, part 1)
 
 - Forwarded messages show `[forwarded]`, `[forwarded many times]` or

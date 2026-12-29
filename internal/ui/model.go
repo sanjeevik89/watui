@@ -211,7 +211,8 @@ type Model struct {
 	finder   finderState
 	picker   themePickerState
 	mentions mentionsState
-	attach   attachState // the Attach box (a)
+	attach   attachState  // the Attach box (a)
+	forward  forwardState // the Forward box (f)
 
 	// Files being sent: the message shown for each until the bridge answers
 	uploads   map[string]types.Message
@@ -306,6 +307,7 @@ func NewModelWithConfig(cfg *config.Config) (Model, error) {
 		downloadDir:   cfg.DownloadDir,
 		finder:        finderState{input: fi},
 		attach:        newAttachState(),
+		forward:       newForwardState(),
 		uploads:       make(map[string]types.Message),
 		attachDir:     saved.AttachDir,
 		themeID:       palette.ID,
@@ -752,6 +754,9 @@ func (m Model) update(msg tea.Msg) (Model, tea.Cmd) {
 	case fileSentMsg:
 		return m.fileSent(msg)
 
+	case forwardedMsg:
+		return m.forwarded(msg)
+
 	case updatesMsg:
 		return m.handleUpdates(msg)
 
@@ -879,6 +884,8 @@ func splitUpdates(msgs []types.Message, activeChat string, now time.Time) (activ
 //	          → focus the messages: ↑/↓ j/k pick one · d download it · ← or esc back
 //	          a attach a file: type or paste its path, tab complete, enter choose,
 //	            then a caption, tab as a document, enter send
+//	          f forward the picked (or newest) message: type to find chats, tab
+//	            mark up to 5, enter send
 //	writing   enter send · ↑/↓ pick the message to reply to · esc back
 
 // isOlderKey picks an older message to reply to: ↑ while typing (the message
@@ -935,6 +942,9 @@ func (m Model) handleKeyPress(msg tea.KeyMsg) (Model, tea.Cmd) {
 	}
 	if m.attach.open {
 		return m.handleAttachKey(msg)
+	}
+	if m.forward.open {
+		return m.handleForwardKey(msg)
 	}
 	switch {
 	case key == "ctrl+k":
@@ -1072,6 +1082,9 @@ func (m Model) handleNormalKey(key string) (Model, tea.Cmd) {
 
 	case "a":
 		return m.openAttach()
+
+	case "f":
+		return m.openForward()
 
 	case "esc":
 		m.replyToID = ""

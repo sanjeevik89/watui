@@ -132,10 +132,25 @@ func TestNoNotificationForChatsMutedOnThePhone(t *testing.T) {
 
 	// Muted chats still count unread messages, like on the phone
 	assert.Equal(t, unreadBefore+1, h.m.contacts[hikers].Unread)
+	// The chat list doesn't tag muted chats: the side pane and search say so
 	screen := h.screen()
-	assert.Contains(t, lineWith(screen, "Weekend Hikers"), "[muted]")
-	assert.Contains(t, lineWith(screen, "Book Club"), "[muted]")
-	assert.NotContains(t, lineWith(screen, "Family"), "[muted]")
+	for _, name := range []string{"Weekend Hikers", "Book Club", "Family"} {
+		line := lineWith(screen, name)
+		require.NotEmpty(t, line, "%s isn't in the chat list", name)
+		assert.NotContains(t, line, "muted", name)
+	}
+}
+
+func TestSearchMarksMutedChats(t *testing.T) {
+	h := newHarness(t, 140, 40)
+	h.keys("ctrl+k")
+	h.typeText("Book Club")
+	assert.Contains(t, h.screen(), "Book Club grp muted")
+	h.keys("ctrl+u")
+	h.typeText("Family")
+	screen := h.screen()
+	assert.Contains(t, screen, "Family grp")
+	assert.NotContains(t, screen, "Family grp muted")
 }
 
 func TestTheSidePaneSaysAChatIsMuted(t *testing.T) {
@@ -167,7 +182,7 @@ func TestUnmutingOnThePhoneBringsNotificationsBack(t *testing.T) {
 	h.m.chatsAsked = time.Now().Add(-chatsRefresh)
 	h.run(h.m.pollUpdatesCmd(h.m.updateCursor, 0))
 	assert.False(t, h.m.contacts[hikers].Muted, "an idle poll reloads it after chatsRefresh")
-	assert.NotContains(t, lineWith(h.screen(), "Weekend Hikers"), "[muted]")
+	assert.Equal(t, "on", notificationLabel(h.m.contacts[hikers], h.m.now), "the side pane follows")
 
 	h.bridge.Inject(hikers, "4915550100303", "Trail is open again")
 	h.run(h.m.pollUpdatesCmd(h.m.updateCursor, 0))
@@ -208,13 +223,15 @@ func TestATimedMuteEndsOnTime(t *testing.T) {
 	require.Len(t, *toasts, 1)
 	assert.Contains(t, (*toasts)[0], "Chapter 4 tonight")
 	assert.False(t, h.m.contacts[books].Muted)
-	assert.NotContains(t, lineWith(h.screen(), "Book Club"), "[muted]")
+	assert.Equal(t, "on", notificationLabel(h.m.contacts[books], h.m.now), "the side pane follows")
 }
 
 func TestMuteLabelsEndWithTheMute(t *testing.T) {
 	h := newHarness(t, 140, 40)
 	books := h.jidNamed("Book Club")
-	require.Contains(t, lineWith(h.screen(), "Book Club"), "[muted]")
+	h.open("Book Club")
+	h.keys("esc")
+	require.Contains(t, h.screen(), "muted on your phone until")
 
 	// Seen from the TUI's clock: the mute has ended, the list hasn't reloaded yet
 	var contacts []types.Contact
@@ -225,8 +242,12 @@ func TestMuteLabelsEndWithTheMute(t *testing.T) {
 		contacts = append(contacts, c)
 	}
 	h.m.setContacts(contacts)
-	assert.NotContains(t, lineWith(h.screen(), "Book Club"), "[muted]")
 	h.open("Book Club")
 	h.keys("esc")
 	assert.NotContains(t, h.screen(), "muted on your phone")
+	h.keys("ctrl+k")
+	h.typeText("Book Club")
+	screen := h.screen()
+	assert.Contains(t, screen, "Book Club grp")
+	assert.NotContains(t, screen, "Book Club grp muted")
 }

@@ -226,14 +226,19 @@ func extractTextContent(msg *waProto.Message) string {
 		return ""
 	}
 
-	// Try to get text content
-	if text := msg.GetConversation(); text != "" {
-		return text
-	} else if extendedText := msg.GetExtendedTextMessage(); extendedText != nil {
-		return extendedText.GetText()
+	// The text, or the caption of a photo, video or document
+	switch {
+	case msg.GetConversation() != "":
+		return msg.GetConversation()
+	case msg.GetExtendedTextMessage() != nil:
+		return msg.GetExtendedTextMessage().GetText()
+	case msg.GetImageMessage() != nil:
+		return msg.GetImageMessage().GetCaption()
+	case msg.GetVideoMessage() != nil:
+		return msg.GetVideoMessage().GetCaption()
+	case msg.GetDocumentMessage() != nil:
+		return msg.GetDocumentMessage().GetCaption()
 	}
-
-	// For now, we're ignoring non-text messages
 	return ""
 }
 
@@ -572,6 +577,9 @@ func startRESTServer(ln net.Listener, listenAddr string, client *whatsmeow.Clien
 	// Handler for sending a file whose bytes are the request body
 	files := newFileSender(client, messageStore, media.log)
 	http.HandleFunc(sendFilePath, files.handleSendFile)
+
+	// Handler for forwarding a stored message to other chats
+	http.HandleFunc(forwardPath, newForwarder(client, messageStore, media).handleForward)
 
 	// Handler for downloading media
 	http.HandleFunc("/api/download", media.handleDownload)
