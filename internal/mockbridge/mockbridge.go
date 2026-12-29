@@ -406,6 +406,10 @@ func (s *Server) handleSend(w http.ResponseWriter, r *http.Request) {
 	if !strings.Contains(jid, "@") {
 		jid += "@s.whatsapp.net"
 	}
+	if reason := refusal(jid); reason != "" {
+		writeJSON(w, http.StatusForbidden, whatsapp.SendMessageResponse{Success: false, Message: reason})
+		return
+	}
 	s.mu.Lock()
 	s.sends = append(s.sends, SendRecord{Recipient: req.Recipient, Message: req.Message, ReplyToID: req.ReplyToID})
 	c, ok := s.chats[jid]

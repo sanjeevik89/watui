@@ -80,15 +80,8 @@ func (s *Server) handleSendFile(w http.ResponseWriter, r *http.Request) {
 	if !strings.Contains(jid, "@") {
 		jid += "@s.whatsapp.net"
 	}
-	switch {
-	case jid == statusBroadcast:
-		fail(http.StatusForbidden, "Status updates are read-only: reply to someone in your chat with them")
-		return
-	case strings.HasSuffix(jid, "@broadcast"):
-		fail(http.StatusForbidden, "Broadcast lists aren't supported")
-		return
-	case strings.HasSuffix(jid, "@newsletter"):
-		fail(http.StatusForbidden, "Channels are read-only: only the channel's admins can post")
+	if reason := refusal(jid); reason != "" {
+		fail(http.StatusForbidden, reason)
 		return
 	}
 	switch {
@@ -135,4 +128,17 @@ func (s *Server) handleSendFile(w http.ResponseWriter, r *http.Request) {
 		Success: true, Message: "Sent " + rec.Filename + " to " + rec.Recipient,
 		ID: added.ID, Timestamp: added.Time.Unix(),
 	})
+}
+
+// refusal says why nothing may be sent to jid, like the bridge's sendRefusal.
+func refusal(jid string) string {
+	switch {
+	case jid == statusBroadcast:
+		return "Status updates are read-only: reply to someone in your chat with them"
+	case strings.HasSuffix(jid, "@broadcast"):
+		return "Broadcast lists aren't supported"
+	case strings.HasSuffix(jid, "@newsletter"):
+		return "Channels are read-only: only the channel's admins can post"
+	}
+	return ""
 }
