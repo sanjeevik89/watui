@@ -532,7 +532,7 @@ type MessageInfo struct {
 	QuotedFromMe     bool   `json:"quoted_from_me,omitempty"`
 	MentionedMe      bool   `json:"mentioned_me,omitempty"`
 	// ViewOnce media opens only on your phone: /api/download refuses it
-	ViewOnce         bool   `json:"view_once,omitempty"`
+	ViewOnce bool `json:"view_once,omitempty"`
 }
 
 // MessagesListResponse represents the response for the messages list API
