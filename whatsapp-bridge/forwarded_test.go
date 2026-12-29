@@ -23,6 +23,9 @@ func TestForwardedMessagesAreRecorded(t *testing.T) {
 
 	s := newTestStore(t)
 	chat := "15550100101@s.whatsapp.net"
+	if err := s.StoreChat(chat, "", time.Now()); err != nil { // messages belong to a stored chat
+		t.Fatal(err)
+	}
 	storeText(t, s, "f1", chat, "news", time.Now(), false)
 	if err := s.SetForward("f1", chat, got); err != nil {
 		t.Fatal(err)
