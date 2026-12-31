@@ -1051,6 +1051,15 @@ func (m Model) renderThread(d layoutDims) string {
 	in.PlaceholderStyle = st.dim
 	in.Cursor.Style = st.accent
 	body = append(body, in.View(), "", "")
+	if len(m.mentionCandidates) > 0 {
+		for i, c := range m.mentionCandidates {
+			sel := " "
+			if i == m.mentionSel {
+				sel = ">"
+			}
+			body = append(body, fmt.Sprintf("%s %s", sel, c.Name))
+		}
+	}
 	return box(paneLabel("thread"), true, d.centerW, d.middleH, body)
 }
 

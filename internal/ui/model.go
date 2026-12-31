@@ -182,6 +182,9 @@ type Model struct {
 
 	// State
 	mode     string // "login", "normal", "chat", "input"
+	mentionSel     int
+	mentionCandidates []types.Contact
+	mentionBuffer string
 	err      error
 	helpText string
 	qrCode   string // Current QR code to display
@@ -970,6 +973,7 @@ func (m Model) handleKeyPress(msg tea.KeyMsg) (Model, tea.Cmd) {
 }
 
 func (m Model) handleInputKey(msg tea.KeyMsg) (Model, tea.Cmd) {
+	// Handle navigation when a mention candidate list is active
 	switch msg.String() {
 	case "enter":
 		text := m.input.Value()
@@ -979,6 +983,10 @@ func (m Model) handleInputKey(msg tea.KeyMsg) (Model, tea.Cmd) {
 		cmd := m.sendMessage(text)
 		m.input.SetValue("")
 		delete(m.drafts, m.activeChat)
+		// Clear mention state after sending
+		m.mentionCandidates = nil
+		m.mentionSel = -1
+		m.mentionBuffer = ""
 		return m, cmd
 	case "esc":
 		if m.replyToID != "" {
@@ -989,9 +997,65 @@ func (m Model) handleInputKey(msg tea.KeyMsg) (Model, tea.Cmd) {
 		m.mode = "normal"
 		m.input.Blur()
 		return m, nil
+	case "up", "down":
+		if len(m.mentionCandidates) > 0 {
+			if msg.String() == "up" && m.mentionSel > 0 {
+				m.mentionSel--
+			} else if msg.String() == "down" && m.mentionSel < len(m.mentionCandidates)-1 {
+				m.mentionSel++
+			}
+			return m, nil
+		}
+	case "tab":
+		if len(m.mentionCandidates) > 0 {
+			sel := m.mentionCandidates[m.mentionSel]
+			text := m.input.Value()
+			lastAt := strings.LastIndex(text, "@")
+			if lastAt >= 0 {
+				endIdx := lastAt + 1
+				for endIdx < len(text) && text[endIdx] != ' ' && text[endIdx] != '\t' && text[endIdx] != '\r' && text[endIdx] != '\n' {
+					endIdx++
+				}
+				newText := text[:lastAt] + "@" + sel.Name + " "
+				if endIdx < len(text) {
+					newText += text[endIdx:]
+				}
+				m.input.SetValue(newText)
+			}
+			// clear mention state
+			m.mentionCandidates = nil
+			m.mentionSel = -1
+			m.mentionBuffer = ""
+			return m, nil
+		}
 	}
 	var cmd tea.Cmd
 	m.input, cmd = m.input.Update(msg)
+	// After updating, maintain mention state based on current input
+	text := m.input.Value()
+	lastAt := strings.LastIndex(text, "@")
+	if lastAt >= 0 {
+		endIdx := lastAt + 1
+		for endIdx < len(text) && text[endIdx] != ' ' && text[endIdx] != '\t' && text[endIdx] != '\r' && text[endIdx] != '\n' {
+			endIdx++
+		}
+		prefix := text[lastAt+1 : endIdx]
+		if prefix != "" {
+			m.mentionBuffer = prefix
+			m.mentionCandidates = m.findMentionCandidates(prefix)
+			if len(m.mentionCandidates) > 0 && m.mentionSel == -1 {
+				m.mentionSel = 0
+			}
+		} else {
+			m.mentionBuffer = ""
+			m.mentionCandidates = nil
+			m.mentionSel = -1
+		}
+	} else {
+		m.mentionBuffer = ""
+		m.mentionCandidates = nil
+		m.mentionSel = -1
+	}
 	return m, cmd
 }
 
@@ -1138,6 +1202,16 @@ func (m Model) handleNormalKey(key string) (Model, tea.Cmd) {
 	}
 
 	return m, nil
+}
+
+func (m *Model) findMentionCandidates(prefix string) []types.Contact {
+	var out []types.Contact
+	for _, c := range m.contacts {
+		if strings.HasPrefix(strings.ToLower(c.Name), strings.ToLower(prefix)) {
+			out = append(out, c)
+		}
+	}
+	return out
 }
 
 // ---- chat list ----
