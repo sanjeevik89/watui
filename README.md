@@ -505,7 +505,8 @@ share the folder with Linux (right-click it in Files → "Share with Linux"), e.
 ### Running Tests
 
 ```bash
-go test ./...
+go test -race ./...
+cd whatsapp-bridge && go test -race ./...
 ```
 
 The UI tests drive the real model against `internal/mockbridge` over HTTP: opening chats,
@@ -516,6 +517,11 @@ sizes. To look at the screens, write them as ANSI frames and `cat` one in a true
 WATUI_SNAPSHOT_DIR=/tmp/watui-shots go test ./internal/ui -run TestRenderSnapshots
 cat /tmp/watui-shots/02-direct-chat.ans
 ```
+
+`scripts/pty_drive.py` drives the built binary in a pseudo-terminal against the mock bridge and
+checks both the screen and what the bridge received (it needs Python 3 and pyte). The
+[testing guide](docs/TESTING.md) covers it, trying WaTUI by hand against the mock, checking a
+change against real WhatsApp, and checking a release.
 
 ### Building with Debugging
 
@@ -535,7 +541,7 @@ CGO_ENABLED=0 go build -gcflags="all=-N -l" -o watui ./cmd/watui
 
 - [Architecture](.copilot/architecture.md) - Bridge mode design & patterns
 - [Bridge API Endpoints](BRIDGE_API_ENDPOINTS_IMPLEMENTED.md) - REST API reference
-- [Quick Test Guide](QUICK_TEST_REAL_DATA.md) - Testing real data loading
+- [Testing](docs/TESTING.md) - Go tests, the mock bridge, scripted terminal runs, real WhatsApp and release checks
 - [Bridge Integration](docs/WHATSAPP_BRIDGE_INTEGRATION.md) - Setup guide
 - [QR Login](docs/QR_LOGIN.md) - Authentication details
 - [Getting Started](docs/GETTING_STARTED.md) - User guide

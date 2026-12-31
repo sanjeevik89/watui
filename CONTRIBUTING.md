@@ -32,7 +32,7 @@ Thank you for your interest in contributing to WaTUI! This document provides gui
 2. Create a feature branch: `git checkout -b feature/my-feature`
 3. Make your changes
 4. Add tests for new functionality
-5. Run `make test` to verify
+5. Run `make test`, and `go test ./...` in `whatsapp-bridge/` if you changed the bridge (see [docs/TESTING.md](docs/TESTING.md))
 6. Run `make fmt` to format code
 7. Commit with clear messages
 8. Push to your fork
@@ -89,6 +89,10 @@ make run
 - Update comments when code changes
 
 ## Testing
+
+[docs/TESTING.md](docs/TESTING.md) describes how WaTUI is tested: the Go tests and their mock
+bridge, trying it by hand, scripted terminal runs with `scripts/pty_drive.py`, checks against
+real WhatsApp, and release checks.
 
 - Write tests for new features
 - Aim for >80% code coverage
