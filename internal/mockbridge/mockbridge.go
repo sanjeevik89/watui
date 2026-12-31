@@ -36,6 +36,9 @@ type Options struct {
 	ReplyDelay time.Duration
 	// Empty starts with no chats instead of the seeded demo data.
 	Empty bool
+	// NoGroupMembers answers /api/group-members with a 404, like a watbridge
+	// from before mention suggestions.
+	NoGroupMembers bool
 }
 
 // Chat is one conversation held by the mock.
@@ -89,6 +92,11 @@ type SendRecord struct {
 	Recipient string
 	Message   string
 	ReplyToID string
+	// Mentions are the mentions WaTUI sent; Mentioned the JIDs that counted, and
+	// Wire the text as WhatsApp gets it, with "@<number>" for each of them.
+	Mentions  []whatsapp.MentionRef
+	Mentioned []string
+	Wire      string
 }
 
 // Server is the mock bridge. All methods are safe for concurrent use.
@@ -274,6 +282,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/send", s.handleSend)
 	mux.HandleFunc("/api/send-file", s.handleSendFile)
 	mux.HandleFunc("/api/forward", s.handleForward)
+	mux.HandleFunc("/api/group-members", s.handleGroupMembers)
+	mux.HandleFunc("/mock/sends", s.handleSends)
 	mux.HandleFunc("/api/read", s.handleRead)
 	mux.HandleFunc("/api/download", s.handleDownload)
 	return mux
@@ -418,13 +428,17 @@ func (s *Server) handleSend(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.mu.Lock()
-	s.sends = append(s.sends, SendRecord{Recipient: req.Recipient, Message: req.Message, ReplyToID: req.ReplyToID})
+	wire, shown, mentioned := s.applyMentions(req.Message, req.Mentions)
+	s.sends = append(s.sends, SendRecord{
+		Recipient: req.Recipient, Message: req.Message, ReplyToID: req.ReplyToID,
+		Mentions: req.Mentions, Mentioned: mentioned, Wire: wire,
+	})
 	c, ok := s.chats[jid]
 	if !ok {
 		c = &Chat{JID: jid, Name: ""}
 		s.chats[jid] = c
 	}
-	sent := Message{ChatJID: jid, Text: req.Message, Time: s.opts.Now(), FromMe: true}
+	sent := Message{ChatJID: jid, Text: shown, Time: s.opts.Now(), FromMe: true}
 	for _, m := range s.msgs[jid] {
 		if req.ReplyToID != "" && m.ID == req.ReplyToID {
 			sent.QuotedText, sent.QuotedFrom, sent.QuotedFromMe = preview(m), m.From, m.FromMe

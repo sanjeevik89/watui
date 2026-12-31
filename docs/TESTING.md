@@ -101,7 +101,7 @@ Where to find things in the demo chats (`internal/mockbridge/seed.go`):
 | Lucía Romero | A message forwarded many times |
 | Mei Tanaka | A view-once photo |
 | Weekend Hikers, Book Club | Muted on the "phone": always, and for 8 hours |
-| Platform Team, Family | Groups |
+| Platform Team, Family | Groups: `@` in Platform Team lists Aisha Bello, Jonas Weber, Marcus Chen and +15550100150 |
 | Status, Terminal Tips, Swift Parcel, Northwind Bank | Status updates, a channel and two businesses (filter `4`) |
 
 The mock keeps everything in memory, so each start is fresh. While it runs you can ask it what it

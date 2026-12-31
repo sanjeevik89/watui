@@ -264,7 +264,7 @@ func (fw *forwarder) handleForward(w http.ResponseWriter, r *http.Request) {
 		sent++
 		resp.Results = append(resp.Results, ForwardResult{To: jid.String(), ID: res.ID, Timestamp: res.Timestamp.Unix()})
 		if own := fw.own(); !own.IsEmpty() && fw.store != nil {
-			if err := fw.store.storeSent(own, jid, res.ID, res.Timestamp, f.Text, p.media, quoteInfo{}); err != nil {
+			if err := fw.store.storeSent(own, jid, res.ID, res.Timestamp, f.Text, p.media, quoteInfo{}, nil); err != nil {
 				fw.log.Warnf("Failed to store forwarded message %s: %v", res.ID, err)
 			} else if err := fw.store.SetForward(res.ID, jid.String(), forwardInfo{Score: score}); err != nil {
 				fw.log.Warnf("Failed to store forward label of %s: %v", res.ID, err)

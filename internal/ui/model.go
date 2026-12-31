@@ -7,7 +7,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"regexp"
 	"time"
 
 	"github.com/charmbracelet/bubbles/textinput"
@@ -182,9 +181,6 @@ type Model struct {
 
 	// State
 	mode     string // "login", "normal", "chat", "input"
-	mentionSel     int
-	mentionCandidates []types.Contact
-	mentionBuffer string
 	err      error
 	helpText string
 	qrCode   string // Current QR code to display
@@ -217,6 +213,7 @@ type Model struct {
 	mentions mentionsState
 	attach   attachState  // the Attach box (a)
 	forward  forwardState // the Forward box (f)
+	mention  mentionState // group members after "@" while writing
 
 	// Files being sent: the message shown for each until the bridge answers
 	uploads   map[string]types.Message
@@ -761,6 +758,9 @@ func (m Model) update(msg tea.Msg) (Model, tea.Cmd) {
 	case forwardedMsg:
 		return m.forwarded(msg)
 
+	case groupMembersMsg:
+		return m.groupMembersLoaded(msg)
+
 	case updatesMsg:
 		return m.handleUpdates(msg)
 
@@ -891,6 +891,8 @@ func splitUpdates(msgs []types.Message, activeChat string, now time.Time) (activ
 //	          f forward the picked (or newest) message: type to find chats, tab
 //	            mark up to 5, enter send
 //	writing   enter send · ↑/↓ pick the message to reply to · esc back
+//	          @ in a group lists its members: ↑/↓ (ctrl+p/n) move, tab or enter
+//	            insert the name, esc close; while it is open ↑/↓ don't pick a reply
 
 // isOlderKey picks an older message to reply to: ↑ while typing (the message
 // box is one line, so ↑/↓ have nothing else to do there), K outside it.
@@ -950,6 +952,13 @@ func (m Model) handleKeyPress(msg tea.KeyMsg) (Model, tea.Cmd) {
 	if m.forward.open {
 		return m.handleForwardKey(msg)
 	}
+	// The member list comes before the reply pick, so ↑/↓ move through it
+	if m.mode == "input" && m.mention.open {
+		if next, cmd, ok := m.handleMentionKey(key); ok {
+			return next, cmd
+		}
+		m.closeMention() // typing opens it again if it still applies
+	}
 	switch {
 	case key == "ctrl+k":
 		return m.openFinder(), nil
@@ -973,7 +982,6 @@ func (m Model) handleKeyPress(msg tea.KeyMsg) (Model, tea.Cmd) {
 }
 
 func (m Model) handleInputKey(msg tea.KeyMsg) (Model, tea.Cmd) {
-	// Handle navigation when a mention candidate list is active
 	switch msg.String() {
 	case "enter":
 		text := m.input.Value()
@@ -983,10 +991,7 @@ func (m Model) handleInputKey(msg tea.KeyMsg) (Model, tea.Cmd) {
 		cmd := m.sendMessage(text)
 		m.input.SetValue("")
 		delete(m.drafts, m.activeChat)
-		// Clear mention state after sending
-		m.mentionCandidates = nil
-		m.mentionSel = -1
-		m.mentionBuffer = ""
+		m.resetMention()
 		return m, cmd
 	case "esc":
 		if m.replyToID != "" {
@@ -996,67 +1001,12 @@ func (m Model) handleInputKey(msg tea.KeyMsg) (Model, tea.Cmd) {
 		m.saveDraft()
 		m.mode = "normal"
 		m.input.Blur()
+		m.resetMention()
 		return m, nil
-	case "up", "down":
-		if len(m.mentionCandidates) > 0 {
-			if msg.String() == "up" && m.mentionSel > 0 {
-				m.mentionSel--
-			} else if msg.String() == "down" && m.mentionSel < len(m.mentionCandidates)-1 {
-				m.mentionSel++
-			}
-			return m, nil
-		}
-	case "tab":
-		if len(m.mentionCandidates) > 0 {
-			sel := m.mentionCandidates[m.mentionSel]
-			text := m.input.Value()
-			lastAt := strings.LastIndex(text, "@")
-			if lastAt >= 0 {
-				endIdx := lastAt + 1
-				for endIdx < len(text) && text[endIdx] != ' ' && text[endIdx] != '\t' && text[endIdx] != '\r' && text[endIdx] != '\n' {
-					endIdx++
-				}
-				newText := text[:lastAt] + "@" + sel.Name + " "
-				if endIdx < len(text) {
-					newText += text[endIdx:]
-				}
-				m.input.SetValue(newText)
-			}
-			// clear mention state
-			m.mentionCandidates = nil
-			m.mentionSel = -1
-			m.mentionBuffer = ""
-			return m, nil
-		}
 	}
 	var cmd tea.Cmd
 	m.input, cmd = m.input.Update(msg)
-	// After updating, maintain mention state based on current input
-	text := m.input.Value()
-	lastAt := strings.LastIndex(text, "@")
-	if lastAt >= 0 {
-		endIdx := lastAt + 1
-		for endIdx < len(text) && text[endIdx] != ' ' && text[endIdx] != '\t' && text[endIdx] != '\r' && text[endIdx] != '\n' {
-			endIdx++
-		}
-		prefix := text[lastAt+1 : endIdx]
-		if prefix != "" {
-			m.mentionBuffer = prefix
-			m.mentionCandidates = m.findMentionCandidates(prefix)
-			if len(m.mentionCandidates) > 0 && m.mentionSel == -1 {
-				m.mentionSel = 0
-			}
-		} else {
-			m.mentionBuffer = ""
-			m.mentionCandidates = nil
-			m.mentionSel = -1
-		}
-	} else {
-		m.mentionBuffer = ""
-		m.mentionCandidates = nil
-		m.mentionSel = -1
-	}
-	return m, cmd
+	return m, tea.Batch(cmd, m.refreshMention())
 }
 
 func (m Model) handleNormalKey(key string) (Model, tea.Cmd) {
@@ -1132,6 +1082,7 @@ func (m Model) handleNormalKey(key string) (Model, tea.Cmd) {
 			return m, nil
 		}
 		m.flash = "↻ Reloading chats..."
+		m.dropMemberCache()
 		cmds := []tea.Cmd{m.loadChatsCmd()}
 		if m.listOpts.Filter == FilterMentions {
 			m.mentions.loading = true
@@ -1202,16 +1153,6 @@ func (m Model) handleNormalKey(key string) (Model, tea.Cmd) {
 	}
 
 	return m, nil
-}
-
-func (m *Model) findMentionCandidates(prefix string) []types.Contact {
-	var out []types.Contact
-	for _, c := range m.contacts {
-		if strings.HasPrefix(strings.ToLower(c.Name), strings.ToLower(prefix)) {
-			out = append(out, c)
-		}
-	}
-	return out
 }
 
 // ---- chat list ----
@@ -1315,6 +1256,7 @@ func (m *Model) openChat(jid string) tea.Cmd {
 	m.activeChat = jid
 	m.input.SetValue(m.drafts[jid])
 	m.input.CursorEnd()
+	m.resetMention()
 	m.previewFocus = false
 	m.replyToID = ""
 	m.highlightID = ""
@@ -1450,32 +1392,6 @@ func readOnlyNote(jid string) string {
 	return ""
 }
 
-func parseMentions(text string) []string {
-	re := regexp.MustCompile(`@([\w]+)`)
-	matches := re.FindAllStringSubmatch(text, -1)
-	names := make([]string, 0, len(matches))
-	for _, m := range matches {
-		names = append(names, m[1])
-	}
-	return names
-}
-
-func (m *Model) hasContactWithName(name string) bool {
-	for _, c := range m.contacts {
-		if strings.EqualFold(c.Name, name) {
-			return true
-		}
-	}
-	return false
-}
-
-func (m *Model) addContact(name string) {
-	jid := strings.ReplaceAll(strings.ToLower(name), " ", "_") + "@unknown.watui"
-	c := types.Contact{JID: jid, Name: name}
-	m.contacts[jid] = c
-	m.sidebar.contacts = append(m.sidebar.contacts, c)
-}
-
 func (m *Model) sendMessage(text string) tea.Cmd {
 	if m.activeChat == "" {
 		return nil
@@ -1512,26 +1428,16 @@ func (m *Model) sendMessage(text string) tea.Cmd {
 	}
 
 	m.messages[m.activeChat] = append(m.messages[m.activeChat], msg)
-	for _, name := range parseMentions(text) {
-		if !m.hasContactWithName(name) {
-			m.addContact(name)
-		}
-	}
 	m.replyToID = ""
 	m.followBottom = true
+	mentions := m.pickedMentions(m.activeChat, text)
+	delete(m.mention.picked, m.activeChat)
 
 	// Return a command that performs the send and reports the result
 	chatJID := m.activeChat
 	client := m.waClient
 	return func() tea.Msg {
-		var success bool
-		var responseMsg string
-		var err error
-		if replyToID != "" {
-			success, responseMsg, err = client.SendReply(chatJID, text, replyToID)
-		} else {
-			success, responseMsg, err = client.SendMessage(chatJID, text)
-		}
+		success, responseMsg, err := client.SendText(chatJID, text, replyToID, mentions)
 		if err != nil {
 			return errorMsg{error: fmt.Errorf("failed to send message: %w", err), context: "sending message"}
 		}

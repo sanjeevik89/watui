@@ -831,6 +831,8 @@ func (m Model) keyHints() []keyHint {
 		return []keyHint{{"Enter", "Send"}, {"Tab", "Mark"}, {"↑↓", "Move"}, {"Esc", "Close"}}
 	case m.picker.open:
 		return []keyHint{{"Enter", "apply palette"}, {"↑↓", "preview"}, {"Esc", "back"}}
+	case m.mode == "input" && m.mention.open:
+		return []keyHint{{"Enter/Tab", "Mention"}, {"↑↓", "Move"}, {"Esc", "Close"}}
 	case m.mode == "input":
 		return []keyHint{{"Enter", "Send"}, {"Esc", "clr quote / back"}, {"↑↓", "Quote"},
 			{"Ctrl+K", "Search"}, {"Ctrl+O", "Open"}}
@@ -1041,6 +1043,11 @@ func (m Model) renderPreview(d layoutDims) string {
 
 func (m Model) renderThread(d layoutDims) string {
 	body := m.transcript(d)
+	// The member list takes its rows from the top of the transcript, so the
+	// newest messages stay in view just above it
+	if rows := m.mentionList(d.centerW-2, len(body)); len(rows) > 0 {
+		body = append(body[len(rows):], rows...)
+	}
 	if bar, ok := m.replyBar("↑↓", d.centerW-2); ok {
 		body = append(body, bar)
 	}
@@ -1051,15 +1058,6 @@ func (m Model) renderThread(d layoutDims) string {
 	in.PlaceholderStyle = st.dim
 	in.Cursor.Style = st.accent
 	body = append(body, in.View(), "", "")
-	if len(m.mentionCandidates) > 0 {
-		for i, c := range m.mentionCandidates {
-			sel := " "
-			if i == m.mentionSel {
-				sel = ">"
-			}
-			body = append(body, fmt.Sprintf("%s %s", sel, c.Name))
-		}
-	}
 	return box(paneLabel("thread"), true, d.centerW, d.middleH, body)
 }
 
@@ -1287,7 +1285,7 @@ var helpSections = []struct {
 	{"General", []keyHint{{"/", "search"}, {"5", "mentions"}, {"t", "theme"}, {"?", "this help"}, {"q", "quit"},
 		{"ctrl+c", "quit, anytime"}}},
 	{"Writing", []keyHint{{"enter", "send"}, {"↑ / ↓", "choose what to reply to"},
-		{"esc", "cancel the reply, then stop"}, {"ctrl+k", "search"}}},
+		{"@", "mention a group member"}, {"esc", "cancel the reply, then stop"}, {"ctrl+k", "search"}}},
 }
 
 const helpExtras = "f2, pgup/pgdn, home/end and ctrl+↑/↓ also work"
