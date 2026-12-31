@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"regexp"
 	"time"
 
 	"github.com/charmbracelet/bubbles/textinput"
@@ -1375,6 +1376,32 @@ func readOnlyNote(jid string) string {
 	return ""
 }
 
+func parseMentions(text string) []string {
+	re := regexp.MustCompile(`@([\w]+)`)
+	matches := re.FindAllStringSubmatch(text, -1)
+	names := make([]string, 0, len(matches))
+	for _, m := range matches {
+		names = append(names, m[1])
+	}
+	return names
+}
+
+func (m *Model) hasContactWithName(name string) bool {
+	for _, c := range m.contacts {
+		if strings.EqualFold(c.Name, name) {
+			return true
+		}
+	}
+	return false
+}
+
+func (m *Model) addContact(name string) {
+	jid := strings.ReplaceAll(strings.ToLower(name), " ", "_") + "@unknown.watui"
+	c := types.Contact{JID: jid, Name: name}
+	m.contacts[jid] = c
+	m.sidebar.contacts = append(m.sidebar.contacts, c)
+}
+
 func (m *Model) sendMessage(text string) tea.Cmd {
 	if m.activeChat == "" {
 		return nil
@@ -1411,6 +1438,11 @@ func (m *Model) sendMessage(text string) tea.Cmd {
 	}
 
 	m.messages[m.activeChat] = append(m.messages[m.activeChat], msg)
+	for _, name := range parseMentions(text) {
+		if !m.hasContactWithName(name) {
+			m.addContact(name)
+		}
+	}
 	m.replyToID = ""
 	m.followBottom = true
 
