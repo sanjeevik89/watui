@@ -163,6 +163,26 @@ func TestOnlyPickedMentionsStillInTheTextAreSent(t *testing.T) {
 	assert.Empty(t, sends[0].Mentions, "a cut-short pick and a typed name aren't mentions")
 }
 
+func TestAnErasedPickTypedAgainByHandIsPlainText(t *testing.T) {
+	h := newHarness(t, 160, 40)
+	h.writeIn("Platform Team")
+	h.typeText("@mar")
+	h.keys("tab")
+	require.Equal(t, "@Marcus Chen ", h.m.input.Value())
+	h.editKey(tea.KeyBackspace, 13)
+	require.Empty(t, h.m.input.Value())
+	assert.Empty(t, h.m.mention.picked[h.m.activeChat], "erasing the name forgets the pick")
+
+	h.typeText("@Marcus")
+	h.keys("esc")
+	h.typeText(" Chen hi")
+	h.keys("enter")
+	sends := h.bridge.Sends()
+	require.Len(t, sends, 1)
+	assert.Empty(t, sends[0].Mentions, "a name typed by hand stays plain text")
+	assert.Equal(t, "@Marcus Chen hi", sends[0].Wire)
+}
+
 func TestMentionPicksStayWithTheDraft(t *testing.T) {
 	h := newHarness(t, 160, 40)
 	h.writeIn("Platform Team")
@@ -277,13 +297,15 @@ func TestMentionLabelsAreUniqueAndSafe(t *testing.T) {
 		{JID: "f@lid", Name: "Sam", Phone: "+15550119999"},
 		{JID: "g@lid", Name: "Evil\x1b[31m\nName\u202e"},
 		{JID: "h@lid", Name: "  ", Phone: "+15550100303"},
+		{JID: "i@lid", Name: "Kim", Phone: "+19990000001"},
+		{JID: "j@lid", Name: "Kim", Phone: "+12220009999"},
 	})
 	var labels []string
 	for _, mm := range got {
 		labels = append(labels, mm.Label)
 	}
 	assert.Equal(t, []string{
-		"+15550100303", "Evil Name", "Priya Raman (0101)", "priya raman (0202)",
+		"+15550100303", "Evil Name", "Kim (9999)", "Kim (0001)", "Priya Raman (0101)", "priya raman (0202)",
 		"Sam (9999)", "Sam (9999) (2)", "Unknown contact", "Unknown contact (2)",
 	}, labels)
 }
@@ -324,6 +346,7 @@ func TestMentionTokenAndPickedMentions(t *testing.T) {
 	assert.Equal(t, []string{"Sam Okafor"}, names("@Sam Okafor hi"), "@Sam isn't found inside @Sam Okafor")
 	assert.Equal(t, []string{"Sam Okafor", "Sam"}, names("@Sam and @Sam Okafor"))
 	assert.Empty(t, names("@Samuel"))
+	assert.Empty(t, names("@Sam\u0301 hi"), "a combining mark continues the name")
 	assert.Equal(t, []string{"Sam"}, names("ok @Sam, @Sam!"))
 	assert.Empty(t, names("Sam"))
 }

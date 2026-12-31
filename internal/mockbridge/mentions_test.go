@@ -55,7 +55,7 @@ func TestSendAppliesMentionsLikeWatbridge(t *testing.T) {
 	sends := s.Sends()
 	require.Len(t, sends, 1)
 	assert.Equal(t, "Hi @15550100102 and @Marcus, ping @15550100150 and @Ghost", sends[0].Wire)
-	assert.Equal(t, []string{dm(stray), dm(marcus)}, sends[0].Mentioned)
+	assert.Equal(t, []string{dm(marcus), dm(stray)}, sends[0].Mentioned)
 	assert.Len(t, sends[0].Mentions, 4, "the mentions are recorded as sent")
 
 	rec := httptest.NewRecorder()
@@ -64,7 +64,7 @@ func TestSendAppliesMentionsLikeWatbridge(t *testing.T) {
 		"message":"Hi @Marcus Chen and @Marcus, ping @+15550100150 and @Ghost",
 		"mentions":[{"jid":"`+dm(marcus)+`","name":"Marcus Chen"},{"jid":"`+dm(stray)+`","name":"+`+stray+`"},
 			{"jid":"`+groupFamily+`","name":"Ghost"},{"jid":"`+dm(jonas)+`","name":"Jonas Weber"}],
-		"mentioned":["`+dm(stray)+`","`+dm(marcus)+`"],
+		"mentioned":["`+dm(marcus)+`","`+dm(stray)+`"],
 		"wire":"Hi @15550100102 and @Marcus, ping @15550100150 and @Ghost"}]}`, rec.Body.String())
 
 	msgs, err := c.GetMessagesFromDatabase(groupPlatform, 100)

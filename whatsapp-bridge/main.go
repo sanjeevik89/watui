@@ -277,6 +277,7 @@ func sendWhatsAppMessage(client *whatsmeow.Client, messageStore *MessageStore, r
 	ctx := context.Background()
 	msg := &waProto.Message{}
 	var media *sentMedia
+	typed := message
 	message, mentioned := applyMentions(message, mentions)
 
 	// Check if we have media to send
@@ -298,7 +299,8 @@ func sendWhatsAppMessage(client *whatsmeow.Client, messageStore *MessageStore, r
 		msg = buildMediaMessage(plan, up, message, extras)
 		media = &sentMedia{Type: plan.Kind.stored(), Filename: plan.Filename, Upload: up}
 		if msg.AudioMessage != nil {
-			mentioned = nil // audio carries no caption, so nobody is named in it
+			// Audio carries no caption, so nobody is named in it: keep the text as typed
+			message, mentioned = typed, nil
 		}
 	} else {
 		msg.Conversation = proto.String(message)

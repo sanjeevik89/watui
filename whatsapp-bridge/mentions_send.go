@@ -27,40 +27,69 @@ type MentionRef struct {
 // new text and the JIDs it mentioned, for ContextInfo.MentionedJID.
 //
 // A mention counts only when its JID is a user (a phone number or a LID), it has
-// a name, and "@name" is in the text as a whole name: not followed by a letter or
-// digit, so "@Sam" isn't found inside "@Samuel". Longer names go first, so the
-// "@Sam" of "@Sam Okafor" isn't taken for someone called Sam. Each JID is
-// mentioned once, however often its name appears.
+// a name, and "@name" is in the text as a whole name: not followed by a letter,
+// digit or combining mark, so "@Sam" isn't found inside "@Samuel". At each "@"
+// the longest name that fits wins, so the "@Sam" of "@Sam Okafor" isn't taken
+// for someone called Sam. The text is read once, so a number written for one
+// mention is never read as another's name. Each JID is mentioned once, in the
+// order the text names them, however often its name appears.
 func applyMentions(text string, refs []MentionRef) (string, []string) {
-	type mention struct {
-		jid  types.JID
-		name string
-	}
-	var ms []mention
+	var ms []wireMention
 	for _, ref := range refs {
 		jid, err := types.ParseJID(strings.TrimSpace(ref.JID))
 		name := strings.TrimSpace(ref.Name)
 		if err != nil || jid.User == "" || name == "" || !isUserServer(jid.Server) {
 			continue
 		}
-		ms = append(ms, mention{jid.ToNonAD(), name})
+		jid = jid.ToNonAD()
+		ms = append(ms, wireMention{token: "@" + name, wire: "@" + jid.User, jid: jid.String()})
 	}
-	sort.SliceStable(ms, func(i, j int) bool { return len(ms[i].name) > len(ms[j].name) })
+	if len(ms) == 0 {
+		return text, nil
+	}
+	sort.SliceStable(ms, func(i, j int) bool { return len(ms[i].token) > len(ms[j].token) })
 
+	var b strings.Builder
 	var mentioned []string
 	seen := map[string]bool{}
-	for _, m := range ms {
-		next, n := replaceName(text, m.name, m.jid.User)
-		if n == 0 {
-			continue
+	for i := 0; i < len(text); {
+		if text[i] == '@' {
+			if m, ok := mentionAt(text[i:], ms); ok {
+				b.WriteString(m.wire)
+				i += len(m.token)
+				if !seen[m.jid] {
+					seen[m.jid] = true
+					mentioned = append(mentioned, m.jid)
+				}
+				continue
+			}
 		}
-		text = next
-		if s := m.jid.String(); !seen[s] {
-			seen[s] = true
-			mentioned = append(mentioned, s)
+		b.WriteByte(text[i])
+		i++
+	}
+	return b.String(), mentioned
+}
+
+// wireMention is one mention of a send: "@name" as the text has it, "@<user>"
+// as WhatsApp gets it, and the JID mentioned.
+type wireMention struct{ token, wire, jid string }
+
+// mentionAt is the longest mention whose "@name" starts rest as a whole name.
+// ms is sorted longest first.
+func mentionAt(rest string, ms []wireMention) (wireMention, bool) {
+	for _, m := range ms {
+		if strings.HasPrefix(rest, m.token) && endsName(rest[len(m.token):]) {
+			return m, true
 		}
 	}
-	return text, mentioned
+	return wireMention{}, false
+}
+
+// endsName reports whether a name may end where rest begins: at the end of the
+// text, or before anything but a letter, digit or combining mark.
+func endsName(rest string) bool {
+	r, size := utf8.DecodeRuneInString(rest)
+	return size == 0 || !(unicode.IsLetter(r) || unicode.IsDigit(r) || unicode.IsMark(r))
 }
 
 // withMentions puts the mentioned JIDs in ci, the message's ContextInfo (a
@@ -81,30 +110,6 @@ func withMentions(ci *waProto.ContextInfo, mentioned []string) *waProto.ContextI
 // or a LID, not a group, channel or broadcast list.
 func isUserServer(server string) bool {
 	return server == types.DefaultUserServer || server == types.HiddenUserServer
-}
-
-// replaceName writes "@user" over each "@name" in text that isn't followed by a
-// letter or digit, and says how many it replaced.
-func replaceName(text, name, user string) (string, int) {
-	token := "@" + name
-	var b strings.Builder
-	n := 0
-	for {
-		i := strings.Index(text, token)
-		if i < 0 {
-			b.WriteString(text)
-			return b.String(), n
-		}
-		end := i + len(token)
-		b.WriteString(text[:i])
-		if r, _ := utf8.DecodeRuneInString(text[end:]); end < len(text) && (unicode.IsLetter(r) || unicode.IsDigit(r)) {
-			b.WriteString(token)
-		} else {
-			b.WriteString("@" + user)
-			n++
-		}
-		text = text[end:]
-	}
 }
 
 const groupMembersPath = "/api/group-members"

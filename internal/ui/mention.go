@@ -26,6 +26,7 @@ type mentionMember struct {
 	JID   string
 	Label string // the name inserted after "@": unique in the group, safe to draw
 	Phone string // "+15550100101", or "" when the bridge doesn't know it
+	name  string // the name before anything was added to tell it apart, lower case, for sorting
 }
 
 // mentionPick is a mention inserted from the list.
@@ -79,7 +80,7 @@ func mentionLabels(members []whatsapp.GroupMember) []mentionMember {
 		if label == "" {
 			label = "Unknown contact"
 		}
-		out = append(out, mentionMember{JID: gm.JID, Label: label, Phone: SanitizeLine(gm.Phone)})
+		out = append(out, mentionMember{JID: gm.JID, Label: label, Phone: SanitizeLine(gm.Phone), name: strings.ToLower(label)})
 		count[strings.ToLower(label)]++
 	}
 	for i := range out {
@@ -96,12 +97,15 @@ func mentionLabels(members []whatsapp.GroupMember) []mentionMember {
 		out[i].Label = label
 		seen[strings.ToLower(label)] = true
 	}
+	// A-Z by name, members who share one by their whole number
 	sort.SliceStable(out, func(i, j int) bool {
-		a, b := strings.ToLower(out[i].Label), strings.ToLower(out[j].Label)
-		if a != b {
-			return a < b
+		if out[i].name != out[j].name {
+			return out[i].name < out[j].name
 		}
-		return out[i].Phone < out[j].Phone
+		if out[i].Phone != out[j].Phone {
+			return out[i].Phone < out[j].Phone
+		}
+		return strings.ToLower(out[i].Label) < strings.ToLower(out[j].Label)
 	})
 	return out
 }
@@ -171,7 +175,13 @@ func wholeNameAt(text []rune, i int, label string) bool {
 		return false
 	}
 	end := i + len(token)
-	return end == len(text) || !(unicode.IsLetter(text[end]) || unicode.IsDigit(text[end]))
+	return end == len(text) || !inWord(text[end])
+}
+
+// inWord reports whether r continues a name: a letter, a digit, or a mark that
+// combines with the letter before it (the accent of "José" typed as e + ´).
+func inWord(r rune) bool {
+	return unicode.IsLetter(r) || unicode.IsDigit(r) || unicode.IsMark(r)
 }
 
 // closeMention hides the list; the mentions you picked stay.
@@ -200,6 +210,7 @@ func (m *Model) dropMemberCache() {
 // fetched first.
 func (m *Model) refreshMention() tea.Cmd {
 	chat := m.activeChat
+	m.prunePicks()
 	text := []rune(m.input.Value())
 	start, query, ok := mentionToken(text, m.input.Position())
 	if !ok || m.mode != "input" || !isGroupJID(chat) || readOnlyNote(chat) != "" || !m.live || m.waClient == nil {
@@ -346,6 +357,31 @@ func (m *Model) insertMention(mm mentionMember) {
 		m.mention.picked[chat] = append(m.mention.picked[chat], pick)
 	}
 	m.resetMention()
+}
+
+// prunePicks forgets the open chat's picks whose name is no longer in the
+// message box, so typing the name again by hand doesn't make it a mention.
+func (m *Model) prunePicks() {
+	chat := m.activeChat
+	picks := m.mention.picked[chat]
+	if len(picks) == 0 {
+		return
+	}
+	present := map[mentionPick]bool{}
+	for _, r := range m.pickedMentions(chat, m.input.Value()) {
+		present[mentionPick{JID: r.JID, Label: r.Name}] = true
+	}
+	var kept []mentionPick
+	for _, p := range picks {
+		if present[p] {
+			kept = append(kept, p)
+		}
+	}
+	if len(kept) == 0 {
+		delete(m.mention.picked, chat)
+		return
+	}
+	m.mention.picked[chat] = kept
 }
 
 // pickedMentions is the mentions to send with text: each one picked in this

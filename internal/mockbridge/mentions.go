@@ -86,12 +86,14 @@ func (s *Server) handleSends(w http.ResponseWriter, r *http.Request) {
 
 // applyMentions follows watbridge's rules for a send's mentions: each mention
 // of a user (a phone number or LID JID, with a name) whose "@name" is in text as
-// a whole name, not followed by a letter or digit, becomes "@<number>"; longer
-// names go first, and each JID counts once. It returns the text WhatsApp gets,
-// the text the bridge reads back (each mention named after the person, as
-// watbridge names them), and the JIDs mentioned. Caller holds s.mu.
+// a whole name, not followed by a letter, digit or combining mark, becomes
+// "@<number>". At each "@" the longest name that fits wins, the text is read
+// once, and each JID counts once, in the order the text names them. It returns
+// the text WhatsApp gets, the text the bridge reads back (each mention named
+// after the person, as watbridge names them), and the JIDs mentioned. Caller
+// holds s.mu.
 func (s *Server) applyMentions(text string, refs []whatsapp.MentionRef) (wire, shown string, mentioned []string) {
-	type mention struct{ jid, user, name string }
+	type mention struct{ token, jid, user string }
 	var ms []mention
 	for _, ref := range refs {
 		jid, name := strings.TrimSpace(ref.JID), strings.TrimSpace(ref.Name)
@@ -100,53 +102,41 @@ func (s *Server) applyMentions(text string, refs []whatsapp.MentionRef) (wire, s
 		if !ok || user == "" || name == "" || (server != "s.whatsapp.net" && server != "lid") {
 			continue
 		}
-		ms = append(ms, mention{user + "@" + server, user, name})
+		ms = append(ms, mention{"@" + name, user + "@" + server, user})
 	}
-	sort.SliceStable(ms, func(i, j int) bool { return len(ms[i].name) > len(ms[j].name) })
+	sort.SliceStable(ms, func(i, j int) bool { return len(ms[i].token) > len(ms[j].token) })
 
-	wire = text
+	var w, sh strings.Builder
 	seen := map[string]bool{}
-	var users []string
-	for _, m := range ms {
-		next, n := replaceWholeName(wire, m.name, m.user)
-		if n == 0 {
-			continue
+	for i := 0; i < len(text); {
+		found := false
+		if text[i] == '@' {
+			for _, m := range ms {
+				if strings.HasPrefix(text[i:], m.token) && endsName(text[i+len(m.token):]) {
+					w.WriteString("@" + m.user)
+					sh.WriteString("@" + s.nameOf(m.user))
+					i += len(m.token)
+					if !seen[m.jid] {
+						seen[m.jid] = true
+						mentioned = append(mentioned, m.jid)
+					}
+					found = true
+					break
+				}
+			}
 		}
-		wire = next
-		if !seen[m.jid] {
-			seen[m.jid] = true
-			mentioned = append(mentioned, m.jid)
-			users = append(users, m.user)
+		if !found {
+			w.WriteByte(text[i])
+			sh.WriteByte(text[i])
+			i++
 		}
 	}
-	shown = wire
-	for _, user := range users {
-		shown, _ = replaceWholeName(shown, user, s.nameOf(user))
-	}
-	return wire, shown, mentioned
+	return w.String(), sh.String(), mentioned
 }
 
-// replaceWholeName writes "@user" over each "@name" in text that isn't followed
-// by a letter or digit, and says how many it replaced. Called with a number
-// and a name the other way round, it names a mention.
-func replaceWholeName(text, name, user string) (string, int) {
-	token := "@" + name
-	var b strings.Builder
-	n := 0
-	for {
-		i := strings.Index(text, token)
-		if i < 0 {
-			b.WriteString(text)
-			return b.String(), n
-		}
-		end := i + len(token)
-		b.WriteString(text[:i])
-		if r, _ := utf8.DecodeRuneInString(text[end:]); end < len(text) && (unicode.IsLetter(r) || unicode.IsDigit(r)) {
-			b.WriteString(token)
-		} else {
-			b.WriteString("@" + user)
-			n++
-		}
-		text = text[end:]
-	}
+// endsName reports whether a name may end where rest begins: at the end of the
+// text, or before anything but a letter, digit or combining mark.
+func endsName(rest string) bool {
+	r, size := utf8.DecodeRuneInString(rest)
+	return size == 0 || !(unicode.IsLetter(r) || unicode.IsDigit(r) || unicode.IsMark(r))
 }
