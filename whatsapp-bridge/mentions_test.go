@@ -2,8 +2,6 @@ package main
 
 import (
 	"testing"
-
-	"github.com/google/go-cmp/cmp"
 )
 
 func TestExtractMentions(t *testing.T) {
