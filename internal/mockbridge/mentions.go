@@ -70,16 +70,20 @@ func (s *Server) handleGroupMembers(w http.ResponseWriter, r *http.Request) {
 // mentions that came with a message.
 func (s *Server) handleSends(w http.ResponseWriter, r *http.Request) {
 	type send struct {
-		Recipient string                `json:"recipient"`
-		Message   string                `json:"message"`
-		ReplyToID string                `json:"reply_to_id,omitempty"`
-		Mentions  []whatsapp.MentionRef `json:"mentions,omitempty"`
-		Mentioned []string              `json:"mentioned,omitempty"`
-		Wire      string                `json:"wire"`
+		Recipient  string                `json:"recipient"`
+		Message    string                `json:"message"`
+		ReplyToID  string                `json:"reply_to_id,omitempty"`
+		Mentions   []whatsapp.MentionRef `json:"mentions,omitempty"`
+		MentionAll bool                  `json:"mention_all,omitempty"`
+		Mentioned  []string              `json:"mentioned,omitempty"`
+		Wire       string                `json:"wire"`
 	}
 	out := []send{}
 	for _, rec := range s.Sends() {
-		out = append(out, send{rec.Recipient, rec.Message, rec.ReplyToID, rec.Mentions, rec.Mentioned, rec.Wire})
+		out = append(out, send{
+			Recipient: rec.Recipient, Message: rec.Message, ReplyToID: rec.ReplyToID,
+			Mentions: rec.Mentions, MentionAll: rec.MentionAll, Mentioned: rec.Mentioned, Wire: rec.Wire,
+		})
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"sends": out})
 }

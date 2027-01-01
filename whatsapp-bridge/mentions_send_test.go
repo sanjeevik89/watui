@@ -80,10 +80,21 @@ func TestApplyMentions(t *testing.T) {
 	}
 }
 
+func TestHasAllMention(t *testing.T) {
+	for text, want := range map[string]bool{
+		"@all": true, "Hi @all!": true, "@all and @all": true,
+		"@alligator": false, "@all2": false, "all": false,
+	} {
+		if got := hasAllMention(text); got != want {
+			t.Errorf("hasAllMention(%q) = %v, want %v", text, got, want)
+		}
+	}
+}
+
 // buildSend builds a message the way sendWhatsAppMessage does: text or a media
 // message, then one ContextInfo with the reply's quote (if any) and the mentions.
-func buildSend(msg *waProto.Message, reply *waProto.ContextInfo, mentioned []string) *waProto.Message {
-	attachContext(msg, withMentions(reply, mentioned))
+func buildSend(msg *waProto.Message, reply *waProto.ContextInfo, mentioned []string, mentionAll bool) *waProto.Message {
+	attachContext(msg, withMentions(reply, mentioned, mentionAll))
 	return msg
 }
 
@@ -92,7 +103,7 @@ func TestMentionsTravelInTheMessagesContextInfo(t *testing.T) {
 	text, mentioned := applyMentions("Hi @Priya Raman", []MentionRef{{JID: pnPriya.String(), Name: "Priya Raman"}})
 
 	t.Run("text", func(t *testing.T) {
-		msg := buildSend(&waProto.Message{Conversation: proto.String(text)}, nil, mentioned)
+		msg := buildSend(&waProto.Message{Conversation: proto.String(text)}, nil, mentioned, false)
 		ext := msg.GetExtendedTextMessage()
 		if msg.Conversation != nil || ext.GetText() != "Hi @15550100101" {
 			t.Fatalf("message = %v, want extended text with the mention's number", msg)
@@ -115,7 +126,7 @@ func TestMentionsTravelInTheMessagesContextInfo(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		msg := buildSend(&waProto.Message{Conversation: proto.String(text)}, ci, mentioned)
+		msg := buildSend(&waProto.Message{Conversation: proto.String(text)}, ci, mentioned, false)
 		got := msg.GetExtendedTextMessage().GetContextInfo()
 		if got.GetStanzaID() != "Q1" || got.GetQuotedMessage().GetConversation() != "lunch?" {
 			t.Errorf("the reply's quote was lost: %v", got)
@@ -126,7 +137,7 @@ func TestMentionsTravelInTheMessagesContextInfo(t *testing.T) {
 	})
 
 	t.Run("caption", func(t *testing.T) {
-		msg := buildSend(&waProto.Message{ImageMessage: &waProto.ImageMessage{Caption: proto.String(text)}}, nil, mentioned)
+		msg := buildSend(&waProto.Message{ImageMessage: &waProto.ImageMessage{Caption: proto.String(text)}}, nil, mentioned, false)
 		img := msg.GetImageMessage()
 		if img.GetCaption() != "Hi @15550100101" || msg.ExtendedTextMessage != nil {
 			t.Fatalf("message = %v, want the image with its caption", msg)
@@ -137,9 +148,17 @@ func TestMentionsTravelInTheMessagesContextInfo(t *testing.T) {
 	})
 
 	t.Run("no mentions, no reply", func(t *testing.T) {
-		msg := buildSend(&waProto.Message{Conversation: proto.String("hi")}, nil, nil)
+		msg := buildSend(&waProto.Message{Conversation: proto.String("hi")}, nil, nil, false)
 		if msg.GetConversation() != "hi" || msg.ExtendedTextMessage != nil {
 			t.Errorf("a plain message changed: %v", msg)
+		}
+	})
+
+	t.Run("everyone", func(t *testing.T) {
+		msg := buildSend(&waProto.Message{Conversation: proto.String("@all")}, nil, nil, true)
+		ci := msg.GetExtendedTextMessage().GetContextInfo()
+		if ci.GetNonJIDMentions() != 1 || len(ci.GetMentionedJID()) != 0 {
+			t.Errorf("@all context = %v, want non-JID mention count 1", ci)
 		}
 	})
 }

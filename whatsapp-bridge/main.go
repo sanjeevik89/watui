@@ -249,6 +249,19 @@ type SendMessageResponse struct {
 }
 
 // SendMessageRequest represents the request body for the send message API
+// ---------------------------------------------------------------------------
+// Edit message API structs
+type EditMessageResponse struct {
+     Success bool   `json:"success"`
+     Message string `json:"message"`
+ }
+
+ // EditMessageRequest represents the request body for the edit message API
+ type EditMessageRequest struct {
+     ChatJID   string `json:"chat_jid"`
+     MessageID string `json:"message_id"`
+     Message   string `json:"message"`
+ }
 type SendMessageRequest struct {
 	Recipient string `json:"recipient"`
 	Message   string `json:"message"`
@@ -258,13 +271,15 @@ type SendMessageRequest struct {
 	// Mentions are the people the message @mentions (optional): each one's JID
 	// and the name the message uses for them after an "@". See applyMentions.
 	Mentions []MentionRef `json:"mentions,omitempty"`
+	// MentionAll marks an @all mention in the message.
+	MentionAll bool `json:"mention_all,omitempty"`
 }
 
 // Function to send a WhatsApp message. Sent messages are stored so they appear in
 // /api/messages and /api/updates (whatsmeow does not echo our own sends back). A
 // media_path is a file on the bridge's own disk, sent like /api/send-file sends.
 // Mentions turn "@name" in the message (or caption) into real WhatsApp mentions.
-func sendWhatsAppMessage(client *whatsmeow.Client, messageStore *MessageStore, recipient string, message string, mediaPath string, replyToID string, mentions []MentionRef) (bool, string) {
+func sendWhatsAppMessage(client *whatsmeow.Client, messageStore *MessageStore, recipient string, message string, mediaPath string, replyToID string, mentions []MentionRef, mentionAll bool) (bool, string) {
 	if !client.IsConnected() {
 		return false, "Not connected to WhatsApp"
 	}
@@ -272,6 +287,12 @@ func sendWhatsAppMessage(client *whatsmeow.Client, messageStore *MessageStore, r
 	recipientJID, err := parseRecipient(recipient)
 	if err != nil {
 		return false, err.Error()
+	}
+	if mentionAll && recipientJID.Server != types.GroupServer {
+		return false, "@all can only be sent to a group"
+	}
+	if mentionAll && !hasAllMention(message) {
+		return false, "mention_all requires @all in the message"
 	}
 
 	ctx := context.Background()
@@ -301,6 +322,7 @@ func sendWhatsAppMessage(client *whatsmeow.Client, messageStore *MessageStore, r
 		if msg.AudioMessage != nil {
 			// Audio carries no caption, so nobody is named in it: keep the text as typed
 			message, mentioned = typed, nil
+			mentionAll = false
 		}
 	} else {
 		msg.Conversation = proto.String(message)
@@ -318,7 +340,7 @@ func sendWhatsAppMessage(client *whatsmeow.Client, messageStore *MessageStore, r
 		ci = replyCI
 		quote = quoteInfo{Text: q, ID: replyToID, SenderJID: ci.GetParticipant()}
 	}
-	attachContext(msg, withMentions(ci, mentioned))
+	attachContext(msg, withMentions(ci, mentioned, mentionAll))
 
 	// Send message
 	resp, err := client.SendMessage(ctx, recipientJID, msg)
@@ -599,6 +621,9 @@ func startRESTServer(ln net.Listener, listenAddr string, client *whatsmeow.Clien
 
 	// Handler for downloading media
 	http.HandleFunc("/api/download", media.handleDownload)
+
+    // Handler for editing stored messages
+    http.HandleFunc("/api/edit", newEditHandler(client, messageStore))
 
 	// Handler for getting list of chats
 	http.HandleFunc("/api/chats", func(w http.ResponseWriter, r *http.Request) {

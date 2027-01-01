@@ -75,6 +75,9 @@ func (bc *BridgeClient) GroupMembers(chatJID string) ([]GroupMember, error) {
 
 // SendText sends a text message, quoting replyToID when it isn't empty, with
 // the given mentions (none when nil).
-func (bc *BridgeClient) SendText(recipient, message, replyToID string, mentions []MentionRef) (bool, string, error) {
-	return bc.postSend(SendMessageRequest{Recipient: recipient, Message: message, ReplyToID: replyToID, Mentions: mentions})
+func (bc *BridgeClient) SendText(recipient, message, replyToID string, mentions []MentionRef, mentionAll bool) (bool, string, error) {
+	return bc.postSend(SendMessageRequest{
+		Recipient: recipient, Message: message, ReplyToID: replyToID,
+		Mentions: mentions, MentionAll: mentionAll,
+	})
 }

@@ -70,7 +70,7 @@ func TestSendTextCarriesMentions(t *testing.T) {
 	t.Cleanup(srv.Close)
 	c := NewBridgeClient(srv.URL)
 
-	ok, _, err := c.SendText("g@g.us", "Hi @Priya Raman", "Q1", []MentionRef{{JID: "208123456789012@lid", Name: "Priya Raman"}})
+	ok, _, err := c.SendText("g@g.us", "Hi @Priya Raman", "Q1", []MentionRef{{JID: "208123456789012@lid", Name: "Priya Raman"}}, false)
 	require.NoError(t, err)
 	assert.True(t, ok)
 	assert.Equal(t, map[string]any{
@@ -79,7 +79,7 @@ func TestSendTextCarriesMentions(t *testing.T) {
 	}, got)
 
 	got = nil
-	_, _, err = c.SendText("g@g.us", "plain", "", nil)
+	_, _, err = c.SendText("g@g.us", "plain", "", nil, false)
 	require.NoError(t, err)
 	assert.Equal(t, map[string]any{"recipient": "g@g.us", "message": "plain"}, got, "no mentions and no reply send neither field")
 }

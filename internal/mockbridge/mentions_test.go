@@ -48,7 +48,7 @@ func TestSendAppliesMentionsLikeWatbridge(t *testing.T) {
 		{JID: dm(stray), Name: "+" + stray},
 		{JID: groupFamily, Name: "Ghost"},     // not a person
 		{JID: dm(jonas), Name: "Jonas Weber"}, // not in the text
-	})
+	}, false)
 	require.NoError(t, err)
 	require.True(t, ok)
 

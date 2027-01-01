@@ -1431,13 +1431,15 @@ func (m *Model) sendMessage(text string) tea.Cmd {
 	m.replyToID = ""
 	m.followBottom = true
 	mentions := m.pickedMentions(m.activeChat, text)
+	mentionAll := m.pickedAllMention(m.activeChat, text)
 	delete(m.mention.picked, m.activeChat)
+	delete(m.mention.pickedAll, m.activeChat)
 
 	// Return a command that performs the send and reports the result
 	chatJID := m.activeChat
 	client := m.waClient
 	return func() tea.Msg {
-		success, responseMsg, err := client.SendText(chatJID, text, replyToID, mentions)
+		success, responseMsg, err := client.SendText(chatJID, text, replyToID, mentions, mentionAll)
 		if err != nil {
 			return errorMsg{error: fmt.Errorf("failed to send message: %w", err), context: "sending message"}
 		}

@@ -106,7 +106,7 @@ WaTUI now uses a **separation of concerns** architecture:
 | `/api/messages` | GET | Get message history for a chat |
 | `/api/auth` | GET | Check authentication status |
 | `/api/mentions` | GET | List incoming group messages that mention or reply to you |
-| `/api/send` | POST | Send message (optional `reply_to_id` quotes a message, `mentions` @mentions people) |
+| `/api/send` | POST | Send message (optional `reply_to_id` quotes a message, `mentions` @mentions people, `mention_all` sends an `@all`) |
 | `/api/send-file` | POST | Send a photo, video, audio file or document: the body is the file's bytes |
 | `/api/forward` | POST | Forward a stored message to up to 5 chats |
 | `/api/group-members` | GET | List a group's members other than you (`?chat_jid=<group>`), for @mentions |
@@ -124,6 +124,10 @@ sends. A reply also says who wrote the message it quotes: `quoted_from_me`,
 or `quoted_sender_jid` and `quoted_sender_name` (named like senders, below). Rebuild the bridge
 after upgrading WaTUI — the TUI needs these fields and endpoints. The bridge migrates its
 existing `store/messages.db` automatically.
+
+In a group chat, type `@all` and choose **Everyone (@all)** from the mention suggestions before
+sending. WaTUI sends WhatsApp's `nonJIDMentions` marker; whether WhatsApp notifies each member is
+subject to WhatsApp's group rules and account permissions.
 
 **Names.** Chat names and group senders' names are resolved when they are read, the way
 WhatsApp shows them: your address-book name, then a business's verified name, then the name

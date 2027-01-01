@@ -75,6 +75,40 @@ func TestMentionListShowsTheGroupsMembers(t *testing.T) {
 	assert.False(t, h.m.mention.open, "an @ inside a word isn't a mention")
 }
 
+func TestMentionAllSendsAGroupWideMention(t *testing.T) {
+	h := newHarness(t, 160, 40)
+	h.writeIn("Platform Team")
+	h.typeText("Hi @all")
+	require.True(t, h.m.mention.open)
+	require.Len(t, h.m.mention.matches, 1)
+	assert.True(t, h.m.mention.matches[0].All)
+	assert.Contains(t, h.screen(), "Everyone (@all)")
+
+	h.keys("enter")
+	assert.Equal(t, "Hi @all ", h.m.input.Value())
+	h.typeText("standup in 5")
+	h.keys("enter")
+
+	sends := h.bridge.Sends()
+	require.Len(t, sends, 1)
+	assert.True(t, sends[0].MentionAll)
+	assert.Equal(t, "Hi @all standup in 5", sends[0].Wire)
+	assert.Empty(t, sends[0].Mentions)
+	assert.Empty(t, h.m.mention.pickedAll[h.m.activeChat], "sending forgets the @all pick")
+}
+
+func TestTypedAllWithoutSelectingIsPlainText(t *testing.T) {
+	h := newHarness(t, 160, 40)
+	h.writeIn("Platform Team")
+	h.typeText("Hi @all")
+	h.keys("esc")
+	h.keys("enter")
+
+	sends := h.bridge.Sends()
+	require.Len(t, sends, 1)
+	assert.False(t, sends[0].MentionAll)
+}
+
 func TestMentionKeysMoveTheListNotTheReply(t *testing.T) {
 	h := newHarness(t, 160, 40)
 	h.writeIn("Platform Team")

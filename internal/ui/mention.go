@@ -4,7 +4,7 @@ package ui
 // a space opens a list of the group's members. ↑/↓ (or Ctrl+P/N) move, Tab or
 // Enter insert "@Name ", Esc closes the list. A name inserted from the list is
 // sent as a real WhatsApp mention while it is still in the message; one typed
-// by hand stays plain text.
+// by hand stays plain text. Selecting Everyone sends WhatsApp's @all mention.
 
 import (
 	"errors"
@@ -26,6 +26,7 @@ type mentionMember struct {
 	JID   string
 	Label string // the name inserted after "@": unique in the group, safe to draw
 	Phone string // "+15550100101", or "" when the bridge doesn't know it
+	All   bool
 	name  string // the name before anything was added to tell it apart, lower case, for sorting
 }
 
@@ -34,13 +35,14 @@ type mentionPick struct{ JID, Label string }
 
 // mentionState backs the member list and the mentions you picked.
 type mentionState struct {
-	members  map[string][]mentionMember // per group, once the bridge answered
-	loading  map[string]bool            // per group, while the bridge is asked
-	failed   map[string]bool            // per group, the bridge couldn't say (asked again after r)
-	picked   map[string][]mentionPick   // per chat, with its draft
-	gen      int                        // bumped by r, so an older answer is dropped
-	noBridge bool                       // the bridge can't list members (asked again after r)
-	warned   bool                       // the old-bridge note was shown this session
+	members   map[string][]mentionMember // per group, once the bridge answered
+	loading   map[string]bool            // per group, while the bridge is asked
+	failed    map[string]bool            // per group, the bridge couldn't say (asked again after r)
+	picked    map[string][]mentionPick   // per chat, with its draft
+	pickedAll map[string]bool            // per chat, when this draft picked @all
+	gen       int                        // bumped by r, so an older answer is dropped
+	noBridge  bool                       // the bridge can't list members (asked again after r)
+	warned    bool                       // the old-bridge note was shown this session
 
 	open     bool
 	start    int    // rune index of the "@" that opened the list
@@ -124,15 +126,16 @@ func digitsOf(s string) string {
 // case), or whose number starts with it.
 func matchMembers(members []mentionMember, query string) []mentionMember {
 	q := strings.ToLower(query)
-	if q == "" {
-		return members
-	}
 	digits := ""
 	if d := strings.TrimPrefix(q, "+"); d != "" && digitsOf(d) == d {
 		digits = d
 	}
 	var out []mentionMember
 	for _, mm := range members {
+		if q == "" {
+			out = append(out, mm)
+			continue
+		}
 		label := strings.ToLower(mm.Label)
 		ok := strings.HasPrefix(label, q)
 		for _, word := range strings.Fields(label) {
@@ -144,6 +147,9 @@ func matchMembers(members []mentionMember, query string) []mentionMember {
 		if ok {
 			out = append(out, mm)
 		}
+	}
+	if len(q) >= 2 && (strings.HasPrefix("all", q) || strings.HasPrefix("everyone", q)) {
+		out = append(out, mentionMember{Label: "all", All: true})
 	}
 	return out
 }
@@ -222,20 +228,21 @@ func (m *Model) refreshMention() tea.Cmd {
 		return nil
 	}
 	m.mention.escAt = 0
+	if m.pickedAllMention(chat, m.input.Value()) &&
+		wholeNameAt(text, start, "all") && m.input.Position() <= start+4 {
+		m.closeMention()
+		return nil
+	}
 	for _, p := range m.mention.picked[chat] {
 		if wholeNameAt(text, start, p.Label) && m.input.Position() <= start+1+utf8.RuneCountInString(p.Label) {
 			m.closeMention() // the cursor is in a name already picked
 			return nil
 		}
 	}
-	if m.mention.noBridge || m.mention.failed[chat] {
-		m.closeMention()
-		return nil
-	}
-
 	members, have := m.mention.members[chat]
 	var cmd tea.Cmd
-	if !have && !m.mention.loading[chat] {
+	canLoad := !m.mention.noBridge && !m.mention.failed[chat]
+	if !have && canLoad && !m.mention.loading[chat] {
 		if m.mention.loading == nil {
 			m.mention.loading = map[string]bool{}
 		}
@@ -243,6 +250,10 @@ func (m *Model) refreshMention() tea.Cmd {
 		cmd = m.loadGroupMembersCmd(chat, m.mention.gen)
 	}
 	matches := matchMembers(members, query)
+	if !canLoad && len(matches) == 0 {
+		m.closeMention()
+		return nil
+	}
 	if have && len(matches) == 0 {
 		m.closeMention()
 		return cmd
@@ -345,6 +356,14 @@ func (m *Model) insertMention(mm mentionMember) {
 	m.input.SetCursor(cursor)
 
 	chat := m.activeChat
+	if mm.All {
+		if m.mention.pickedAll == nil {
+			m.mention.pickedAll = map[string]bool{}
+		}
+		m.mention.pickedAll[chat] = true
+		m.resetMention()
+		return
+	}
 	if m.mention.picked == nil {
 		m.mention.picked = map[string][]mentionPick{}
 	}
@@ -363,6 +382,9 @@ func (m *Model) insertMention(mm mentionMember) {
 // message box, so typing the name again by hand doesn't make it a mention.
 func (m *Model) prunePicks() {
 	chat := m.activeChat
+	if m.mention.pickedAll[chat] && !containsWholeName(m.input.Value(), "all") {
+		delete(m.mention.pickedAll, chat)
+	}
 	picks := m.mention.picked[chat]
 	if len(picks) == 0 {
 		return
@@ -382,6 +404,20 @@ func (m *Model) prunePicks() {
 		return
 	}
 	m.mention.picked[chat] = kept
+}
+
+func containsWholeName(text, label string) bool {
+	runes := []rune(text)
+	for i, r := range runes {
+		if r == '@' && wholeNameAt(runes, i, label) {
+			return true
+		}
+	}
+	return false
+}
+
+func (m Model) pickedAllMention(chat, text string) bool {
+	return m.mention.pickedAll[chat] && containsWholeName(text, "all")
 }
 
 // pickedMentions is the mentions to send with text: each one picked in this
@@ -426,9 +462,13 @@ func (m Model) mentionList(width, maxRows int) []string {
 	rows := make([]string, 0, n)
 	for i := top; i < end; i++ {
 		mm := m.mention.matches[i]
-		mark, name := seg{"  ", st.text}, []seg{{mm.Label, st.text}}
+		label := mm.Label
+		if mm.All {
+			label = "Everyone (@all)"
+		}
+		mark, name := seg{"  ", st.text}, []seg{{label, st.text}}
 		if i == m.mention.sel {
-			mark, name = seg{"▸ ", st.accent}, underlined([]seg{{mm.Label, st.selected}})
+			mark, name = seg{"▸ ", st.accent}, underlined([]seg{{label, st.selected}})
 		}
 		segs := append([]seg{mark}, name...)
 		if mm.Phone != "" && mm.Phone != mm.Label {

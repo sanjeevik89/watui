@@ -37,6 +37,8 @@ type SendMessageRequest struct {
 	ReplyToID string `json:"reply_to_id,omitempty"`
 	// Mentions are the people the message @mentions (optional); see MentionRef.
 	Mentions []MentionRef `json:"mentions,omitempty"`
+	// MentionAll marks an @all mention in the message.
+	MentionAll bool `json:"mention_all,omitempty"`
 }
 
 // SendMessageResponse represents the response from sending a message

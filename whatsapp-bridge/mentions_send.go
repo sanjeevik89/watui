@@ -12,6 +12,7 @@ import (
 	"go.mau.fi/whatsmeow"
 	waProto "go.mau.fi/whatsmeow/binary/proto"
 	"go.mau.fi/whatsmeow/types"
+	"google.golang.org/protobuf/proto"
 )
 
 // MentionRef is one mention in a send request: the person, and the name the
@@ -92,17 +93,28 @@ func endsName(rest string) bool {
 	return size == 0 || !(unicode.IsLetter(r) || unicode.IsDigit(r) || unicode.IsMark(r))
 }
 
-// withMentions puts the mentioned JIDs in ci, the message's ContextInfo (a
-// reply's quote, or nil), and returns it: a new ContextInfo when there was none
-// and someone is mentioned, nil when there is neither.
-func withMentions(ci *waProto.ContextInfo, mentioned []string) *waProto.ContextInfo {
-	if len(mentioned) == 0 {
+func hasAllMention(text string) bool {
+	for i := 0; i < len(text); i++ {
+		if text[i] == '@' && strings.HasPrefix(text[i:], "@all") && endsName(text[i+4:]) {
+			return true
+		}
+	}
+	return false
+}
+
+// withMentions puts the mentioned JIDs and @all marker in ci, the message's
+// ContextInfo (a reply's quote, or nil), and returns it.
+func withMentions(ci *waProto.ContextInfo, mentioned []string, mentionAll bool) *waProto.ContextInfo {
+	if len(mentioned) == 0 && !mentionAll {
 		return ci
 	}
 	if ci == nil {
 		ci = &waProto.ContextInfo{}
 	}
 	ci.MentionedJID = mentioned
+	if mentionAll {
+		ci.NonJIDMentions = proto.Uint32(1)
+	}
 	return ci
 }
 

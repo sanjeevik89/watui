@@ -94,9 +94,10 @@ type SendRecord struct {
 	ReplyToID string
 	// Mentions are the mentions WaTUI sent; Mentioned the JIDs that counted, and
 	// Wire the text as WhatsApp gets it, with "@<number>" for each of them.
-	Mentions  []whatsapp.MentionRef
-	Mentioned []string
-	Wire      string
+	Mentions   []whatsapp.MentionRef
+	MentionAll bool
+	Mentioned  []string
+	Wire       string
 }
 
 // Server is the mock bridge. All methods are safe for concurrent use.
@@ -431,7 +432,7 @@ func (s *Server) handleSend(w http.ResponseWriter, r *http.Request) {
 	wire, shown, mentioned := s.applyMentions(req.Message, req.Mentions)
 	s.sends = append(s.sends, SendRecord{
 		Recipient: req.Recipient, Message: req.Message, ReplyToID: req.ReplyToID,
-		Mentions: req.Mentions, Mentioned: mentioned, Wire: wire,
+		Mentions: req.Mentions, MentionAll: req.MentionAll, Mentioned: mentioned, Wire: wire,
 	})
 	c, ok := s.chats[jid]
 	if !ok {
