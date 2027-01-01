@@ -107,10 +107,7 @@ func mentionLabels(members []whatsapp.GroupMember) []mentionMember {
 		}
 		return strings.ToLower(out[i].Label) < strings.ToLower(out[j].Label)
 	})
-	// add special options for everyone and all
-out = append(out, mentionMember{JID:"", Label:"Everyone", Phone:"", name:"everyone"})
-out = append(out, mentionMember{JID:"", Label:"All", Phone:"", name:"all"})
-return out
+	return out
 }
 
 func digitsOf(s string) string {
