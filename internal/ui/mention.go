@@ -250,6 +250,15 @@ func (m *Model) refreshMention() tea.Cmd {
 		cmd = m.loadGroupMembersCmd(chat, m.mention.gen)
 	}
 	matches := matchMembers(members, query)
+	if !have || !canLoad {
+		available := matches[:0]
+		for _, match := range matches {
+			if !match.All {
+				available = append(available, match)
+			}
+		}
+		matches = available
+	}
 	if !canLoad && len(matches) == 0 {
 		m.closeMention()
 		return nil

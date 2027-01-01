@@ -260,6 +260,22 @@ func TestMentionListWithAnOlderBridge(t *testing.T) {
 	assert.Empty(t, sends[0].Mentions)
 }
 
+func TestOlderBridgeDoesNotOfferUnsupportedAllMention(t *testing.T) {
+	bridge := mockbridge.New(mockbridge.Options{MediaDir: t.TempDir(), NoGroupMembers: true})
+	srv := httptest.NewServer(bridge.Handler())
+	t.Cleanup(srv.Close)
+	h := newHarnessAt(t, 160, 40, srv.URL, bridge)
+	h.writeIn("Platform Team")
+	h.typeText("Hi @all")
+
+	assert.False(t, h.m.mention.open)
+	assert.Empty(t, h.m.mention.pickedAll)
+	h.keys("enter")
+	sends := bridge.Sends()
+	require.Len(t, sends, 1)
+	assert.False(t, sends[0].MentionAll)
+}
+
 func TestMentionListShrinkingNeverPanics(t *testing.T) {
 	h := newHarness(t, 160, 40)
 	h.writeIn("Platform Team")
