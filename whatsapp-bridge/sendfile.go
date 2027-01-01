@@ -425,9 +425,10 @@ type sentMedia struct {
 
 // storeSent keeps a message you sent so it shows in /api/messages and
 // /api/updates (whatsmeow doesn't echo your own sends back), with its media's
-// keys and direct path so `d` can download it. Sending from here means the chat
+// keys and direct path so `d` can download it, and who it mentioned, so the
+// "@<number>" in its text reads back as "@Name". Sending from here means the chat
 // has been read.
-func (store *MessageStore) storeSent(own, chat types.JID, id types.MessageID, ts time.Time, text string, media *sentMedia, quote quoteInfo) error {
+func (store *MessageStore) storeSent(own, chat types.JID, id types.MessageID, ts time.Time, text string, media *sentMedia, quote quoteInfo, mentioned []string) error {
 	chatJID := chat.String()
 	if err := store.StoreChat(chatJID, "", ts); err != nil {
 		return fmt.Errorf("store chat: %w", err)
@@ -444,6 +445,11 @@ func (store *MessageStore) storeSent(own, chat types.JID, id types.MessageID, ts
 	}
 	if err := store.SetMessageExtras(id, chatJID, quote, own.ToNonAD().String(), ""); err != nil {
 		return fmt.Errorf("store quote: %w", err)
+	}
+	if len(mentioned) > 0 {
+		if err := store.SetMessageMentions(id, chatJID, mentionInfo{JIDs: mentioned}); err != nil {
+			return fmt.Errorf("store mentions: %w", err)
+		}
 	}
 	if media != nil && media.Upload.DirectPath != "" {
 		if err := store.SetDirectPath(id, chatJID, media.Upload.DirectPath); err != nil {
@@ -603,7 +609,7 @@ func (s *fileSender) handleSendFile(w http.ResponseWriter, r *http.Request) {
 	s.log.Infof("Sent %s %s (%s) to %s", plan.Kind.stored(), filename, humanSize(size), to)
 	if own := s.own(); !own.IsEmpty() && s.store != nil {
 		media := &sentMedia{Type: plan.Kind.stored(), Filename: filename, Upload: up}
-		if err := s.store.storeSent(own, to, resp.ID, resp.Timestamp, caption, media, quote); err != nil {
+		if err := s.store.storeSent(own, to, resp.ID, resp.Timestamp, caption, media, quote, nil); err != nil {
 			s.log.Warnf("Failed to store sent message %s: %v", resp.ID, err)
 		}
 	}

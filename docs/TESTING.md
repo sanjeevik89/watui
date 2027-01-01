@@ -101,7 +101,7 @@ Where to find things in the demo chats (`internal/mockbridge/seed.go`):
 | Lucía Romero | A message forwarded many times |
 | Mei Tanaka | A view-once photo |
 | Weekend Hikers, Book Club | Muted on the "phone": always, and for 8 hours |
-| Platform Team, Family | Groups |
+| Platform Team, Family | Groups: `@` in Platform Team lists Aisha Bello, Jonas Weber, Marcus Chen and +15550100150 |
 | Status, Terminal Tips, Swift Parcel, Northwind Bank | Status updates, a channel and two businesses (filter `4`) |
 
 The mock keeps everything in memory, so each start is fresh. While it runs you can ask it what it
@@ -110,7 +110,12 @@ has, as you would the real bridge:
 ```bash
 curl -s http://127.0.0.1:18931/api/chats | python3 -m json.tool
 curl -s "http://127.0.0.1:18931/api/messages?chat_jid=<jid>&limit=20" | python3 -m json.tool
+curl -s http://127.0.0.1:18931/mock/sends | python3 -m json.tool
 ```
+
+`/mock/sends` is the mock's own (the real bridge has no such endpoint): every text WaTUI asked it
+to send, with the `mentions` that came with it, the JIDs that counted (`mentioned`) and the text
+as WhatsApp would get it (`wire`, with `@<number>` for each mention).
 
 ## 3. Scripted terminal runs
 
@@ -179,6 +184,8 @@ def scenario_example(s):
 - `s.text()` is the whole screen and `s.first_line()` the status bar.
 - `s.messages(chat_name)` and `s.sent_since(unix_seconds)` read the mock bridge's API (message
   fields are those of `/api/messages`: `text`, `media_type`, `filename`, `forwarding_score`, ...).
+  `s.get("/mock/sends")["sends"]` is what WaTUI asked the mock to send, mentions included (the
+  `mention` scenario checks it).
 - `s.home` is the throwaway `HOME`, for files the scenario needs (the `attach` scenario puts a
   photo there).
 - Scenarios rely on the demo chats, so a change to `internal/mockbridge/seed.go` may need a

@@ -17,6 +17,7 @@ A high-fidelity, cross-platform Terminal User Interface (TUI) for WhatsApp, opti
 - **Live updates**: new messages appear without restarting; unread badges and a total in the status bar
 - **Notifications**: a sound and a desktop notification for new messages in chats you are not viewing (macOS, Linux, Windows); chats muted on your phone stay quiet, and the side pane says until when
 - **Quoted replies**: `↑`/`↓` while typing (or `K`/`J` while browsing) pick a message, then send to reply to it
+- **Mention group members** (`@`): in a group, `@` at the start of the message or after a space lists the group's members, A–Z and filtered as you type (any word of the name, or the number); `↑`/`↓` move, `Tab` or `Enter` insert `@Name`, `Esc` closes the list. A name picked from the list is sent as a real WhatsApp mention, so the person is notified; `@Name` typed by hand stays plain text
 - **Per-chat drafts**: unsent text is kept when you switch chats
 - **Media**: photos, videos, voice notes and documents appear as cards in the chat; `d` downloads to `~/Downloads/watui/`, `Ctrl+O` opens the file
 - **Send photos, videos and files** (`a`): type, paste or drop a file's path (the folder is listed as you type, `Tab` completes), add a caption, and it goes as a photo, video, voice note, audio file or document; `Tab` sends a photo, video or audio file as a document instead, uncompressed. It shows as `[uploading…]` until WhatsApp has it
@@ -105,9 +106,10 @@ WaTUI now uses a **separation of concerns** architecture:
 | `/api/messages` | GET | Get message history for a chat |
 | `/api/auth` | GET | Check authentication status |
 | `/api/mentions` | GET | List incoming group messages that mention or reply to you |
-| `/api/send` | POST | Send message (optional `reply_to_id` quotes a message) |
+| `/api/send` | POST | Send message (optional `reply_to_id` quotes a message, `mentions` @mentions people) |
 | `/api/send-file` | POST | Send a photo, video, audio file or document: the body is the file's bytes |
 | `/api/forward` | POST | Forward a stored message to up to 5 chats |
+| `/api/group-members` | GET | List a group's members other than you (`?chat_jid=<group>`), for @mentions |
 | `/api/download` | POST | Download media |
 | `/api/updates` | GET | Messages stored after `?after=<cursor>` (live updates) |
 | `/api/read` | POST | Clear a chat's unread count and send read receipts |
@@ -176,6 +178,20 @@ keeps its caption (captions of received photos, videos and documents are now sto
 mentions go as names, without notifying anyone. It answers with one `{"to", "id", "error"}` per
 chat; `success` is true only when every chat got it. An older bridge answers 404, and WaTUI says
 to update watbridge.
+
+**Mentions.** `GET /api/group-members?chat_jid=<group>` answers `{"success": true, "members":
+[{"jid", "name", "phone"}]}`: the group's members other than you, from WhatsApp's group info,
+sorted by name and named the way mentions of them read (`phone` only when known). In a group
+WhatsApp addresses by LID, a member's `jid` is their LID. It answers 400 for a missing or
+non-group `chat_jid`, 503 when the bridge isn't connected and 502 when WhatsApp doesn't say
+(within 20 seconds). `POST /api/send` takes an optional `"mentions": [{"jid": ..., "name": ...}]`:
+for each one whose `@name` is in the message as a whole name (not followed by a letter or digit),
+the bridge writes WhatsApp's `@<number>` in its place, longest names first, and lists the person
+in the message's mentions, so WhatsApp notifies them and shows their name. Only people (phone
+number or LID JIDs) can be mentioned, each once; a mention whose name isn't in the text is
+dropped. It works with `reply_to_id` and with a `media_path` caption. The sent message is stored
+with its mentions, so it reads back as `@Name`. An older bridge answers 404 to
+`/api/group-members` (WaTUI then says to update watbridge, once) and ignores `mentions`.
 
 ## 🚀 Quick Start
 
@@ -324,6 +340,7 @@ Everything else works as when browsing (`Space` / `b`, `Ctrl+O`, `/`, `q`, ...).
 |-----|--------|
 | `Enter` | Send (quoting the picked message, if any) |
 | `↑` / `↓` | Pick an older / newer message to reply to |
+| `@` | In a group: list its members to mention. While the list is open, `↑` / `↓` (or `Ctrl+P` / `Ctrl+N`) move, `Tab` or `Enter` insert the name, `Esc` closes it |
 | `Esc` | Clear the picked message, then leave the message box (the draft is kept) |
 | `Ctrl+K` | Fuzzy finder |
 | `Ctrl+O` | Open the downloaded file |
@@ -390,8 +407,8 @@ watui/
 2. **Display**: Shows 537 real contacts in paginated list (10 per page)
 3. **Selection**: User selects contact via `j`/`k` navigation
 4. **Message Load**: WaTUI calls `GET /api/messages?chat_jid={jid}`
-5. **Composition**: User types in input area
-6. **Send**: WaTUI calls `POST /api/send` to bridge, or `POST /api/send-file` with the file's bytes
+5. **Composition**: User types in input area; in a group, the first `@` calls `GET /api/group-members?chat_jid={jid}` for the mention list
+6. **Send**: WaTUI calls `POST /api/send` to bridge (with the picked `mentions`), or `POST /api/send-file` with the file's bytes
 7. **Confirmation**: Bridge handles WhatsApp transmission
 
 ### Pagination
