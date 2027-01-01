@@ -35,6 +35,8 @@ type SendMessageRequest struct {
 	Message   string `json:"message"`
 	MediaPath string `json:"media_path,omitempty"`
 	ReplyToID string `json:"reply_to_id,omitempty"`
+	// Mentions are the people the message @mentions (optional); see MentionRef.
+	Mentions []MentionRef `json:"mentions,omitempty"`
 }
 
 // SendMessageResponse represents the response from sending a message

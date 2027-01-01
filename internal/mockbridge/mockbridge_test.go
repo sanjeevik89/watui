@@ -100,7 +100,7 @@ func TestUpdatesFeedReadAndSend(t *testing.T) {
 	ok, _, err := c.SendReply(aisha, "Great, thanks!", history[0].ID)
 	require.NoError(t, err)
 	require.True(t, ok)
-	assert.Equal(t, []SendRecord{{Recipient: aisha, Message: "Great, thanks!", ReplyToID: history[0].ID}}, s.Sends())
+	assert.Equal(t, []SendRecord{{Recipient: aisha, Message: "Great, thanks!", ReplyToID: history[0].ID, Wire: "Great, thanks!"}}, s.Sends())
 
 	// The sent message and, shortly after, the auto-reply arrive on the feed
 	require.Eventually(t, func() bool {

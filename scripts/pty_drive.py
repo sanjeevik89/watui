@@ -286,10 +286,35 @@ def scenario_forward(s):
     s.check("Esc closes the box", "FORWARD" not in s.first_line())
 
 
+def scenario_mention(s):
+    """In Platform Team, pick Marcus from the @ list and send him a real mention."""
+    open_chat(s, "Platform Team")
+    s.press("Tab: write", TAB)
+    listed = s.press("type Hi @", b"Hi @", until="Marcus Chen  +15550100102")
+    s.check("@ lists the group's members, the first one picked",
+            all(row in listed for row in ("▸ +15550100150", "Aisha Bello  +15550100105",
+                                          "Jonas Weber  +15550100106", "Marcus Chen  +15550100102")))
+    s.check("the footer shows the list's keys", "[Enter/Tab]: Mention" in listed)
+    filtered = s.press("type mar", b"mar", until="▸ Marcus Chen")
+    s.check("typing filters the list", "▸ Marcus Chen" in filtered and "Aisha Bello  +15550100105" not in filtered)
+    inserted = s.press("Tab: insert Marcus", TAB, until="> Hi @Marcus Chen")
+    s.check("Tab inserts the name and closes the list",
+            "> Hi @Marcus Chen" in inserted and "[Enter/Tab]: Mention" not in inserted)
+    s.press("type the rest", b"lunch?")
+    shown = s.press("Enter: send", ENTER, until="Hi @Marcus Chen lunch?", timeout=5)
+    sends = s.get("/mock/sends")["sends"]
+    last = sends[-1] if sends else {}
+    s.check("the bridge got a real mention of Marcus",
+            last.get("mentions") == [{"jid": "15550100102@s.whatsapp.net", "name": "Marcus Chen"}]
+            and last.get("wire") == "Hi @15550100102 lunch?", last)
+    s.check("the chat shows the name", "Hi @Marcus Chen lunch?" in shown)
+
+
 SCENARIOS = {
     "send": scenario_send,
     "attach": scenario_attach,
     "forward": scenario_forward,
+    "mention": scenario_mention,
 }
 
 

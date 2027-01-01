@@ -4,6 +4,21 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Added - mention group members with `@` (#40)
+
+- In a group, `@` at the start of the message or after a space lists the group's members other
+  than you, A–Z, filtered as you type by any word of the name or by the number. `↑`/`↓` (or
+  `Ctrl+P`/`Ctrl+N`) move without picking a reply, `Tab` or `Enter` insert `@Name `, and `Esc`
+  closes the list. Two members with the same name are told apart by the end of their numbers.
+- A name picked from the list is sent as a real WhatsApp mention, so the person is notified and
+  sees their name; your copy reads `@Name`. A picked name you cut short, or `@Name` typed by hand,
+  stays plain text.
+- With an older bridge, WaTUI says once to update watbridge and sends text as before.
+- Bridge: `GET /api/group-members?chat_jid=<group>` lists a group's members, and `POST /api/send`
+  takes `mentions` (`[{"jid", "name"}]`): each `@name` in the text becomes WhatsApp's
+  `@<number>`, alongside a reply's quote or a `media_path` caption, and the sent message is stored
+  with its mentions.
+
 ### Changed - the chat list no longer tags muted chats
 
 - Muted chats no longer show `[muted]` in the chat list, which leaves more room for their

@@ -213,6 +213,7 @@ type Model struct {
 	mentions mentionsState
 	attach   attachState  // the Attach box (a)
 	forward  forwardState // the Forward box (f)
+	mention  mentionState // group members after "@" while writing
 
 	// Files being sent: the message shown for each until the bridge answers
 	uploads   map[string]types.Message
@@ -757,6 +758,9 @@ func (m Model) update(msg tea.Msg) (Model, tea.Cmd) {
 	case forwardedMsg:
 		return m.forwarded(msg)
 
+	case groupMembersMsg:
+		return m.groupMembersLoaded(msg)
+
 	case updatesMsg:
 		return m.handleUpdates(msg)
 
@@ -887,6 +891,8 @@ func splitUpdates(msgs []types.Message, activeChat string, now time.Time) (activ
 //	          f forward the picked (or newest) message: type to find chats, tab
 //	            mark up to 5, enter send
 //	writing   enter send · ↑/↓ pick the message to reply to · esc back
+//	          @ in a group lists its members: ↑/↓ (ctrl+p/n) move, tab or enter
+//	            insert the name, esc close; while it is open ↑/↓ don't pick a reply
 
 // isOlderKey picks an older message to reply to: ↑ while typing (the message
 // box is one line, so ↑/↓ have nothing else to do there), K outside it.
@@ -946,6 +952,13 @@ func (m Model) handleKeyPress(msg tea.KeyMsg) (Model, tea.Cmd) {
 	if m.forward.open {
 		return m.handleForwardKey(msg)
 	}
+	// The member list comes before the reply pick, so ↑/↓ move through it
+	if m.mode == "input" && m.mention.open {
+		if next, cmd, ok := m.handleMentionKey(key); ok {
+			return next, cmd
+		}
+		m.closeMention() // typing opens it again if it still applies
+	}
 	switch {
 	case key == "ctrl+k":
 		return m.openFinder(), nil
@@ -978,6 +991,7 @@ func (m Model) handleInputKey(msg tea.KeyMsg) (Model, tea.Cmd) {
 		cmd := m.sendMessage(text)
 		m.input.SetValue("")
 		delete(m.drafts, m.activeChat)
+		m.resetMention()
 		return m, cmd
 	case "esc":
 		if m.replyToID != "" {
@@ -987,11 +1001,12 @@ func (m Model) handleInputKey(msg tea.KeyMsg) (Model, tea.Cmd) {
 		m.saveDraft()
 		m.mode = "normal"
 		m.input.Blur()
+		m.resetMention()
 		return m, nil
 	}
 	var cmd tea.Cmd
 	m.input, cmd = m.input.Update(msg)
-	return m, cmd
+	return m, tea.Batch(cmd, m.refreshMention())
 }
 
 func (m Model) handleNormalKey(key string) (Model, tea.Cmd) {
@@ -1067,6 +1082,7 @@ func (m Model) handleNormalKey(key string) (Model, tea.Cmd) {
 			return m, nil
 		}
 		m.flash = "↻ Reloading chats..."
+		m.dropMemberCache()
 		cmds := []tea.Cmd{m.loadChatsCmd()}
 		if m.listOpts.Filter == FilterMentions {
 			m.mentions.loading = true
@@ -1240,6 +1256,7 @@ func (m *Model) openChat(jid string) tea.Cmd {
 	m.activeChat = jid
 	m.input.SetValue(m.drafts[jid])
 	m.input.CursorEnd()
+	m.resetMention()
 	m.previewFocus = false
 	m.replyToID = ""
 	m.highlightID = ""
@@ -1413,19 +1430,14 @@ func (m *Model) sendMessage(text string) tea.Cmd {
 	m.messages[m.activeChat] = append(m.messages[m.activeChat], msg)
 	m.replyToID = ""
 	m.followBottom = true
+	mentions := m.pickedMentions(m.activeChat, text)
+	delete(m.mention.picked, m.activeChat)
 
 	// Return a command that performs the send and reports the result
 	chatJID := m.activeChat
 	client := m.waClient
 	return func() tea.Msg {
-		var success bool
-		var responseMsg string
-		var err error
-		if replyToID != "" {
-			success, responseMsg, err = client.SendReply(chatJID, text, replyToID)
-		} else {
-			success, responseMsg, err = client.SendMessage(chatJID, text)
-		}
+		success, responseMsg, err := client.SendText(chatJID, text, replyToID, mentions)
 		if err != nil {
 			return errorMsg{error: fmt.Errorf("failed to send message: %w", err), context: "sending message"}
 		}

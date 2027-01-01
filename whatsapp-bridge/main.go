@@ -255,12 +255,16 @@ type SendMessageRequest struct {
 	MediaPath string `json:"media_path,omitempty"`
 	// ReplyToID quotes a stored message from the same chat (optional).
 	ReplyToID string `json:"reply_to_id,omitempty"`
+	// Mentions are the people the message @mentions (optional): each one's JID
+	// and the name the message uses for them after an "@". See applyMentions.
+	Mentions []MentionRef `json:"mentions,omitempty"`
 }
 
 // Function to send a WhatsApp message. Sent messages are stored so they appear in
 // /api/messages and /api/updates (whatsmeow does not echo our own sends back). A
 // media_path is a file on the bridge's own disk, sent like /api/send-file sends.
-func sendWhatsAppMessage(client *whatsmeow.Client, messageStore *MessageStore, recipient string, message string, mediaPath string, replyToID string) (bool, string) {
+// Mentions turn "@name" in the message (or caption) into real WhatsApp mentions.
+func sendWhatsAppMessage(client *whatsmeow.Client, messageStore *MessageStore, recipient string, message string, mediaPath string, replyToID string, mentions []MentionRef) (bool, string) {
 	if !client.IsConnected() {
 		return false, "Not connected to WhatsApp"
 	}
@@ -273,6 +277,8 @@ func sendWhatsAppMessage(client *whatsmeow.Client, messageStore *MessageStore, r
 	ctx := context.Background()
 	msg := &waProto.Message{}
 	var media *sentMedia
+	typed := message
+	message, mentioned := applyMentions(message, mentions)
 
 	// Check if we have media to send
 	if mediaPath != "" {
@@ -292,20 +298,27 @@ func sendWhatsAppMessage(client *whatsmeow.Client, messageStore *MessageStore, r
 		}
 		msg = buildMediaMessage(plan, up, message, extras)
 		media = &sentMedia{Type: plan.Kind.stored(), Filename: plan.Filename, Upload: up}
+		if msg.AudioMessage != nil {
+			// Audio carries no caption, so nobody is named in it: keep the text as typed
+			message, mentioned = typed, nil
+		}
 	} else {
 		msg.Conversation = proto.String(message)
 	}
 
-	// Quote the replied-to message, if any
+	// Quote the replied-to message, if any, and name the mentioned people: both
+	// travel in the message's one ContextInfo
 	var quote quoteInfo
+	var ci *waProto.ContextInfo
 	if replyToID != "" {
-		ci, q, err := replyContext(client, messageStore, recipientJID, replyToID)
+		replyCI, q, err := replyContext(client, messageStore, recipientJID, replyToID)
 		if err != nil {
 			return false, fmt.Sprintf("Error building reply: %v", err)
 		}
-		attachContext(msg, ci)
+		ci = replyCI
 		quote = quoteInfo{Text: q, ID: replyToID, SenderJID: ci.GetParticipant()}
 	}
+	attachContext(msg, withMentions(ci, mentioned))
 
 	// Send message
 	resp, err := client.SendMessage(ctx, recipientJID, msg)
@@ -316,7 +329,7 @@ func sendWhatsAppMessage(client *whatsmeow.Client, messageStore *MessageStore, r
 
 	// Persist the sent message so it shows up in the chat history and update feed
 	if messageStore != nil && client.Store.ID != nil {
-		if err := messageStore.storeSent(*client.Store.ID, recipientJID, resp.ID, resp.Timestamp, message, media, quote); err != nil {
+		if err := messageStore.storeSent(*client.Store.ID, recipientJID, resp.ID, resp.Timestamp, message, media, quote, mentioned); err != nil {
 			fmt.Printf("Failed to store sent message: %v\n", err)
 		}
 	}
@@ -580,6 +593,9 @@ func startRESTServer(ln net.Listener, listenAddr string, client *whatsmeow.Clien
 
 	// Handler for forwarding a stored message to other chats
 	http.HandleFunc(forwardPath, newForwarder(client, messageStore, media).handleForward)
+
+	// Handler for listing a group's members, for @mention suggestions
+	http.HandleFunc(groupMembersPath, newGroupMembers(client, messageStore).handle)
 
 	// Handler for downloading media
 	http.HandleFunc("/api/download", media.handleDownload)
