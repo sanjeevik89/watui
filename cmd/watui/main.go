@@ -1,5 +1,8 @@
 // Command watui is a terminal UI for WhatsApp that talks to the WhatsApp bridge
 // (see whatsapp-bridge/) over its REST API.
+//go:build ignore
+// +build ignore
+
 package main
 
 import (

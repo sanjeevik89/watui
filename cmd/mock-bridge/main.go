@@ -3,6 +3,9 @@
 //
 //	go run ./cmd/mock-bridge                 # http://127.0.0.1:8080
 //	go run ./cmd/watui                       # in another terminal
+//go:build ignore
+// +build ignore
+
 package main
 
 import (

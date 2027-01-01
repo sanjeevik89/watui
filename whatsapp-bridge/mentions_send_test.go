@@ -97,7 +97,7 @@ func TestMentionsTravelInTheMessagesContextInfo(t *testing.T) {
 		if msg.Conversation != nil || ext.GetText() != "Hi @15550100101" {
 			t.Fatalf("message = %v, want extended text with the mention's number", msg)
 		}
-		if got := extractMentions(msg, names).JIDs; !reflect.DeepEqual(got, []string{pnPriya.String()}) {
+		if got := extractMentionInfo(msg, names).JIDs; !reflect.DeepEqual(got, []string{pnPriya.String()}) {
 			t.Errorf("mentions read back = %v", got)
 		}
 		if ext.GetContextInfo().GetStanzaID() != "" {

@@ -19,7 +19,7 @@ type MentionInfo struct {
 }
 
 // extractMentions extracts mention information from WhatsApp message.
-func extractMentions(msg *waProto.Message, names *NameResolver) MentionInfo {
+func extractMentionInfo(msg *waProto.Message, names *NameResolver) MentionInfo {
 	var info MentionInfo
 	ci := contextInfo(msg)
 	if ci == nil {

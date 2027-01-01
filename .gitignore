@@ -61,3 +61,4 @@ whatsapp-bridge/bridge
 docs/
 scripts/
 whatsapp-bridge/watbridge-arm64
+.aider*

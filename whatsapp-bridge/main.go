@@ -448,7 +448,7 @@ func handleMessage(client *whatsmeow.Client, messageStore *MessageStore, msg *ev
 		logger.Warnf("Failed to store message: %v", err)
 	} else {
 		messageStore.SetMessageExtras(msg.Info.ID, chatJID, extractQuote(msg.Message), msg.Info.Sender.ToNonAD().String(), pushName)
-		mentions := extractMentions(msg.Message, messageStore.names)
+		mentions := extractMentionInfo(msg.Message, messageStore.names)
 		mentions.Me = mentions.Me && !msg.Info.IsFromMe
 		if err := messageStore.SetMessageMentions(msg.Info.ID, chatJID, mentions); err != nil {
 			logger.Warnf("Failed to store mention metadata: %v", err)
@@ -1142,7 +1142,7 @@ func handleHistorySync(client *whatsmeow.Client, messageStore *MessageStore, his
 						pushName = cleanName(msg.Message.GetPushName())
 					}
 					messageStore.SetMessageExtras(msgID, chatJID, extractQuote(raw), senderJID, pushName)
-					mentions := extractMentions(raw, messageStore.names)
+					mentions := extractMentionInfo(raw, messageStore.names)
 					mentions.Me = mentions.Me && !isFromMe
 					if mentionErr := messageStore.SetMessageMentions(msgID, chatJID, mentions); mentionErr != nil {
 						logger.Warnf("Failed to store history mention metadata: %v", mentionErr)
